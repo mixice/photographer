@@ -52,15 +52,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $content = $_POST['content'] ?? '';
     $comment_enabled = isset($_POST['comment_enabled']) && $_POST['comment_enabled'] === 'true' ? 1 : 0;
     $date_input = trim($_POST['created_at'] ?? '');
-    if ($date_input) {
-        if ($id && $row && $row['created_at']) {
-            $time_part = substr($row['created_at'], 11, 8);
-            $created_at = $date_input . ' ' . ($time_part ?: date('H:i:s'));
-        } else {
-            $created_at = $date_input . ' ' . date('H:i:s');
-        }
-    } else {
-        $created_at = $id && $row && $row['created_at'] ? $row['created_at'] : date('Y-m-d H:i:s');
+    $existing_date = $id && $row && !empty($row['created_at']) ? $row['created_at'] : '';
+    $created_at = buildDatetime($date_input, $existing_date);
+    if (!$created_at) {
+        echo json_encode(['error' => 'Invalid date: expected YYYY-MM-DD (year 1000-9999)'], JSON_UNESCAPED_SLASHES);
+        exit();
     }
     $slug = preg_replace('/[^a-z0-9\-]/', '', strtolower($slug));
 
@@ -70,18 +66,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($id) {
         $content = moveTmpFiles($content, 'page');
         cleanUnusedFiles('', '', $row['content'] ?? '', $content);
-        $stmt = $conn->prepare("UPDATE page SET title=?, slug=?, content=?, comment_enabled=?, created_at=? WHERE id=?");
-        $stmt->bind_param("sssisi", $title, $slug, $content, $comment_enabled, $created_at, $id);
-        if ($stmt->execute()) {
+        try {
+            $stmt = $conn->prepare("UPDATE page SET title=?, slug=?, content=?, comment_enabled=?, created_at=? WHERE id=?");
+            $stmt->bind_param("sssisi", $title, $slug, $content, $comment_enabled, $created_at, $id);
+            $ok = $stmt->execute();
+        } catch (Throwable $e) {
+            echo json_encode(['error' => 'Database error: ' . $e->getMessage()], JSON_UNESCAPED_SLASHES);
+            exit();
+        }
+        if ($ok) {
             echo json_encode(['success' => true, 'redirect' => "page-add.php?id=$id&msg=saved"], JSON_UNESCAPED_SLASHES);
             exit();
         }
     } else {
         $content = moveTmpFiles($content, 'page');
-        $stmt = $conn->prepare("INSERT INTO page (title, slug, content, comment_enabled, created_at) VALUES (?, ?, ?, ?, ?)");
-        $stmt->bind_param("sssis", $title, $slug, $content, $comment_enabled, $created_at);
-        if ($stmt->execute()) {
-            echo json_encode(['success' => true, 'redirect' => "page-add.php?id=" . $stmt->insert_id . "&msg=added"], JSON_UNESCAPED_SLASHES);
+        try {
+            $stmt = $conn->prepare("INSERT INTO page (title, slug, content, comment_enabled, created_at) VALUES (?, ?, ?, ?, ?)");
+            $stmt->bind_param("sssis", $title, $slug, $content, $comment_enabled, $created_at);
+            $ok = $stmt->execute();
+            $new_id = $stmt->insert_id;
+        } catch (Throwable $e) {
+            echo json_encode(['error' => 'Database error: ' . $e->getMessage()], JSON_UNESCAPED_SLASHES);
+            exit();
+        }
+        if ($ok) {
+            echo json_encode(['success' => true, 'redirect' => "page-add.php?id=" . $new_id . "&msg=added"], JSON_UNESCAPED_SLASHES);
             exit();
         }
     }
@@ -125,7 +134,7 @@ if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved success
                 <hint id="slug-tip" class="co-red" style="display:none"></hint>
             </item>
             <item><alia>date</alia>
-                <cont><input class="wide-20" type="date" name="created_at" value="<?php echo $date_val; ?>"></cont>
+                <cont><input class="wide-20" type="date" name="created_at" value="<?php echo $date_val; ?>" min="1000-01-01" max="9999-12-31"></cont>
             </item>
             <item><alia>comment</alia>
                 <cont><o class="toggle" name="comment_enabled"></o></cont>

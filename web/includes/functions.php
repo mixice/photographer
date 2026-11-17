@@ -50,6 +50,39 @@ function isValidImageFile($path) {
     return in_array($info[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_GIF, IMAGETYPE_WEBP], true);
 }
 
+// Store one uploaded image under /uploads/<subdir>/ and return its public URL
+function saveUploadedImage($file, $subdir) {
+    if (empty($file) || !is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) return '';
+    $ext = strtolower(pathinfo($file['name'] ?? '', PATHINFO_EXTENSION));
+    if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) return '';
+    if (empty($file['tmp_name']) || !isValidImageFile($file['tmp_name'])) return '';
+
+    $upload_dir = '/uploads/' . trim($subdir, '/') . '/';
+    $upload_path = $_SERVER['DOCUMENT_ROOT'] . $upload_dir;
+    if (!is_dir($upload_path) && !mkdir($upload_path, 0755, true)) return '';
+
+    // Unique suffix avoids collisions when many files share the same second
+    $filename = date('YmdHis') . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
+    if (!move_uploaded_file($file['tmp_name'], $upload_path . $filename)) return '';
+    return $upload_dir . $filename;
+}
+
+// Build a MySQL DATETIME from a YYYY-MM-DD input; returns '' when invalid
+function buildDatetime($date_input, $existing = '') {
+    if ($date_input === '') return $existing ?: date('Y-m-d H:i:s');
+
+    // MySQL DATETIME only accepts years 1000-9999; reject typos like 12023-11-17
+    $parts = explode('-', $date_input);
+    if (count($parts) !== 3 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date_input)) return '';
+    $year = (int)$parts[0];
+    $month = (int)$parts[1];
+    $day = (int)$parts[2];
+    if ($year < 1000 || $year > 9999 || !checkdate($month, $day, $year)) return '';
+
+    $time_part = $existing ? substr($existing, 11, 8) : '';
+    return $date_input . ' ' . ($time_part ?: date('H:i:s'));
+}
+
 // -------------------------------------------------------------------------------------------del
 function deleteRecordWithFiles($table, $id, $image_fields = [], $content_fields = [], $json_image_fields = []) {
     global $conn;

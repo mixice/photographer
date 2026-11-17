@@ -15,25 +15,18 @@ if (!isset($_SESSION['loggedin']) || $_SESSION['loggedin'] !== true) {
 
 $id = intval($_POST['id'] ?? $_GET['id'] ?? 0);
 
-$upload_dir = '/uploads/photography/';
-$upload_path = $_SERVER['DOCUMENT_ROOT'] . $upload_dir;
-if (!is_dir($upload_path)) mkdir($upload_path, 0755, true);
-
-function uploadPhotographyImage($file, $upload_path, $upload_dir) {
-    if (empty($file) || $file['error'] !== UPLOAD_ERR_OK) return '';
-    $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-    if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'])) return '';
-    if (!isValidImageFile($file['tmp_name'])) return '';
-    $filename = date('YmdHis') . mt_rand(1000, 9999) . '.' . $ext;
-    if (move_uploaded_file($file['tmp_name'], $upload_path . $filename)) {
-        return $upload_dir . $filename;
-    }
-    return '';
-}
+// Files normally arrive pre-uploaded via upload-images.php (batched).
+// Direct multipart POST is still accepted as a fallback.
 
 // POST — must run before head.php to keep JSON output clean
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ob_clean();
+    // PHP silently empties $_POST/$_FILES when the body exceeds post_max_size
+    $content_length = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+    if ($content_length > 0 && empty($_POST) && empty($_FILES)) {
+        echo json_encode(['error' => 'Request rejected: post_max_size / max_file_uploads limit'], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
     $row = null;
     if ($id) {
         $row_stmt = $conn->prepare("SELECT * FROM photography WHERE id = ?");
@@ -46,21 +39,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $title = trim($_POST['title'] ?? '');
     $comment_enabled = isset($_POST['comment_enabled']) && $_POST['comment_enabled'] === 'true' ? 1 : 0;
     $date_input = trim($_POST['created_at'] ?? '');
-    if ($date_input) {
-        if ($id && $row && $row['created_at']) {
-            $time_part = substr($row['created_at'], 11, 8);
-            $created_at = $date_input . ' ' . ($time_part ?: date('H:i:s'));
-        } else {
-            $created_at = $date_input . ' ' . date('H:i:s');
-        }
-    } else {
-        $created_at = $id && $row && $row['created_at'] ? $row['created_at'] : date('Y-m-d H:i:s');
+    $existing_date = $id && $row && !empty($row['created_at']) ? $row['created_at'] : '';
+    $created_at = buildDatetime($date_input, $existing_date);
+    if (!$created_at) {
+        echo json_encode(['error' => 'Invalid date: expected YYYY-MM-DD (year 1000-9999)'], JSON_UNESCAPED_SLASHES);
+        exit();
     }
+    $uploaded_count = 0;
+    $skipped_count = 0;
     $cover = $row['cover'] ?? '';
     // cover via <images name="cover"> — single File or URL string
     if (isset($_FILES['cover']) && $_FILES['cover']['error'] === UPLOAD_ERR_OK) {
-        $new_cover = uploadPhotographyImage($_FILES['cover'], $upload_path, $upload_dir);
-        if ($new_cover) $cover = $new_cover;
+        $new_cover = saveUploadedImage($_FILES['cover'], 'photography');
+        if ($new_cover) {
+            $cover = $new_cover;
+            $uploaded_count++;
+        } else {
+            $skipped_count++;
+        }
     }
     if (isset($_POST['cover']) && is_string($_POST['cover']) && $_POST['cover'] !== '') {
         $cover = $_POST['cover'];
@@ -70,7 +66,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isset($_FILES['images']) && is_array($_FILES['images']['name'])) {
         foreach ($_FILES['images']['name'] as $index => $name) {
-            if ($_FILES['images']['error'][$index] !== UPLOAD_ERR_OK) continue;
+            if ($_FILES['images']['error'][$index] !== UPLOAD_ERR_OK) {
+                $skipped_count++;
+                continue;
+            }
             $file = [
                 'name' => $name,
                 'type' => $_FILES['images']['type'][$index],
@@ -78,8 +77,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'error' => $_FILES['images']['error'][$index],
                 'size' => $_FILES['images']['size'][$index],
             ];
-            $url = uploadPhotographyImage($file, $upload_path, $upload_dir);
-            if ($url) $images[] = $url;
+            $url = saveUploadedImage($file, 'photography');
+            if ($url) {
+                $images[] = $url;
+                $uploaded_count++;
+            } else {
+                $skipped_count++;
+            }
         }
     }
 
@@ -96,25 +100,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         try {
             $stmt = $conn->prepare("UPDATE photography SET title=?, cover=?, images=?, comment_enabled=?, created_at=? WHERE id=?");
+            $stmt->bind_param("sssisi", $title, $cover, $images_json, $comment_enabled, $created_at, $id);
+            $ok = $stmt->execute();
         } catch (Throwable $e) {
             echo json_encode(['error' => 'Database error: ' . $e->getMessage()], JSON_UNESCAPED_SLASHES);
             exit();
         }
-        $stmt->bind_param("sssisi", $title, $cover, $images_json, $comment_enabled, $created_at, $id);
-        if ($stmt->execute()) {
-            echo json_encode(['success' => true, 'redirect' => "photography-add.php?id=$id&msg=saved"], JSON_UNESCAPED_SLASHES);
+        if ($ok) {
+            echo json_encode(['success' => true, 'redirect' => "photography-add.php?id=$id&msg=saved", 'uploaded' => $uploaded_count, 'skipped' => $skipped_count], JSON_UNESCAPED_SLASHES);
             exit();
         }
     } else {
         try {
             $stmt = $conn->prepare("INSERT INTO photography (title, cover, images, comment_enabled, created_at) VALUES (?, ?, ?, ?, ?)");
+            $stmt->bind_param("sssis", $title, $cover, $images_json, $comment_enabled, $created_at);
+            $ok = $stmt->execute();
+            $new_id = $stmt->insert_id;
         } catch (Throwable $e) {
             echo json_encode(['error' => 'Database error: ' . $e->getMessage()], JSON_UNESCAPED_SLASHES);
             exit();
         }
-        $stmt->bind_param("sssis", $title, $cover, $images_json, $comment_enabled, $created_at);
-        if ($stmt->execute()) {
-            echo json_encode(['success' => true, 'redirect' => "photography-add.php?id=" . $stmt->insert_id . "&msg=added"], JSON_UNESCAPED_SLASHES);
+        if ($ok) {
+            echo json_encode(['success' => true, 'redirect' => "photography-add.php?id=" . $new_id . "&msg=added", 'uploaded' => $uploaded_count, 'skipped' => $skipped_count], JSON_UNESCAPED_SLASHES);
             exit();
         }
     }
@@ -154,7 +161,7 @@ if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved success
                 <cont><input class="wide-80" type="text" name="title" value="<?php echo $title_val; ?>" required></cont>
             </item>
             <item><alia>date</alia>
-                <cont><input class="wide-20" type="date" name="created_at" value="<?php echo $date_val; ?>"></cont>
+                <cont><input class="wide-20" type="date" name="created_at" value="<?php echo $date_val; ?>" min="1000-01-01" max="9999-12-31"></cont>
             </item>
             <item><alia>comment</alia>
                 <cont><o class="toggle" name="comment_enabled"></o></cont>
@@ -175,6 +182,7 @@ if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved success
 
 <script type="module">
     const { $, alert } = Uigg
+    const csrf = <?php echo json_encode(csrfToken()); ?>;
     var message = <?php echo json_encode($msg ? $msg_text : '', JSON_UNESCAPED_SLASHES); ?>;
     ready(() => {
         if (message) {
@@ -192,11 +200,90 @@ if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved success
             <?php endif; ?>
         })
 
+        const CHUNK_BYTES = 6 * 1024 * 1024
+        const CHUNK_FILES = 8
+
+        const uploadBatch = async (files) => {
+            const fd = new FormData()
+            files.forEach(file => fd.append('images[]', file))
+            const resp = await fetch('upload-images.php', {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': csrf },
+                body: fd
+            })
+            const result = await resp.json().catch(() => ({}))
+            if (!result.urls || result.urls.length !== files.length) {
+                throw new Error(result.error || 'Upload incomplete, please retry')
+            }
+            return result.urls
+        }
+
+        // Split by both count and bytes so every request stays well below php.ini limits
+        const makeBatches = (files) => {
+            const batches = []
+            let batch = [], size = 0
+            files.forEach(file => {
+                if (batch.length && (size + file.size > CHUNK_BYTES || batch.length >= CHUNK_FILES)) {
+                    batches.push(batch)
+                    batch = []
+                    size = 0
+                }
+                batch.push(file)
+                size += file.size
+            })
+            if (batch.length) batches.push(batch)
+            return batches
+        }
+
         f.onSubmit = async (data) => {
-            const resp = await fetch('photography-add.php', { method: 'POST', body: f.toFormData() })
-            const result = await resp.json().catch(() => ({ error: 'Server error' }))
-            if (result.success) location.href = result.redirect
-            else alert(result.error || 'Failed')
+            if (f._uploading) return
+            f._uploading = true
+            const btn = $('[submit]', f)
+            const label = btn ? btn.textContent : ''
+            const status = (text) => { if (btn) btn.textContent = text }
+
+            let cover = data.cover
+            const items = Array.isArray(data.images) ? data.images : (data.images ? [data.images] : [])
+            const urls = items.filter(v => typeof v === 'string' && v)
+            const files = items.filter(v => v instanceof Blob)
+            const batches = makeBatches(files)
+            let done = 0
+
+            // Persist progress into the form so a retry never re-uploads or loses images
+            const keepState = () => {
+                const patch = { images: [...urls, ...files.slice(done)] }
+                if (cover !== undefined) patch.cover = cover
+                f.setData(patch)
+            }
+
+            try {
+                if (cover instanceof Blob) {
+                    status('uploading cover...')
+                    cover = (await uploadBatch([cover]))[0]
+                }
+
+                for (let i = 0; i < batches.length; i++) {
+                    status(`uploading ${done + batches[i].length}/${files.length}`)
+                    urls.push(...await uploadBatch(batches[i]))
+                    done += batches[i].length
+                }
+
+                const patch = { images: urls }
+                if (cover !== undefined) patch.cover = cover
+                f.setData(patch)
+
+                status('saving...')
+                const resp = await fetch('photography-add.php', { method: 'POST', body: f.toFormData() })
+                const result = await resp.json().catch(() => ({ error: `Server error (HTTP ${resp.status}, non-JSON response)` }))
+                if (result.success) location.href = result.redirect
+                else alert(result.error || 'Failed')
+            } catch (err) {
+                keepState()
+                alert(err.message || 'Upload failed, please retry')
+            } finally {
+                f._uploading = false
+                status(label)
+            }
         }
     })
 </script>
