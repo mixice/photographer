@@ -8,7 +8,7 @@ $comment_count = $conn->query("SELECT COUNT(*) FROM comment WHERE status = 0")->
 ?>
 
 <div class="title"><h4>statistics</h4></div>
-<div class="contant">
+<div class="content">
     <div class="item">
         <div class="statistics">
             <li><span>photography</span><h3><?php echo $photo_count; ?></h3>

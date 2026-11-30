@@ -74,7 +74,7 @@ $csrf = csrfToken();
 ?>
 
 <div class="title"><h4>comment</h4></div>
-<div class="contant">
+<div class="content">
     <div class="title"><h5>comment list</h5></div>
     <div class="item">
         <form class="form filter" method="GET">

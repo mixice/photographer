@@ -46,7 +46,7 @@ $csrf = csrfToken();
 ?>
 
 <div class="title"><h4>standpoint</h4></div>
-<div class="contant">
+<div class="content">
     <div class="title"><h5>standpoint list</h5><u></u><a class="btn" href="standpoint-add.php">add</a></div>
     <div class="item">
         <form class="form filter" method="GET">

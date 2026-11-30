@@ -37,7 +37,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 ?>
 
 <div class="title"><h4>setting</h4></div>
-<div class="contant">
+<div class="content">
     <div class="title"><h5>site setting</h5></div>
     <div class="item">
         <form class="form" id="setForm" auto>

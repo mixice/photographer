@@ -152,7 +152,7 @@ if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved success
 ?>
 
 <div class="title"><h4>photography</h4></div>
-<div class="contant">
+<div class="content">
     <div class="title"><h5><?php echo $heading; ?></h5></div>
     <div class="item">
         <form class="form" id="photographyForm" auto>

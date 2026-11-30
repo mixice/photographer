@@ -280,7 +280,7 @@ include ('head.php');
 ?>
 
 <div class="title"><h4>system update</h4></div>
-<div class="contant">
+<div class="content">
     <div class="item">
         <div class="article">
             <li>

@@ -47,7 +47,7 @@ $csrf = csrfToken();
 ?>
 
 <div class="title"><h4>page</h4></div>
-<div class="contant">
+<div class="content">
     <div class="title"><h5>page list</h5><u></u><a class="btn" href="page-add.php">add</a></div>
     <div class="item">
         <form class="form filter" method="GET">
