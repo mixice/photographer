@@ -301,7 +301,7 @@ include ('head.php');
             <form method="POST" action="update.php" id="update-form">
                 <input type="hidden" name="action" value="update">
                 <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8'); ?>">
-                <button type="submit" class="btn co-green">update to v<?php echo htmlspecialchars($remote['version']); ?></button>
+                <button type="submit" class="btn bg-green">update to v<?php echo htmlspecialchars($remote['version']); ?></button>
             </form>
             <?php else: ?>
             <a href="?action=check" class="btn btn-submit">check for updates</a>

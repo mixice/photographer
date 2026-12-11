@@ -45,7 +45,7 @@ $site_title = htmlspecialchars($settings['title'] ?? 'Admin', ENT_QUOTES, 'UTF-8
 <section class="admin flex flex-column">
     <!------------------------------------------head start------------------------------------------>
     <section class="head center">
-        <a href="/admin/"><h1 class="logo center anime-zoom-in"><i></i><span>mix<em>ice</em></span></h1></a>
+        <a href="/admin/"><h1 class="logo center"><i><img contain src="../images/ico.svg"></i><span>mix<em>ice</em></span></h1></a>
         <div class="head-cont center"><a class="btn sider-toggle"><i class="ico ico-menu"></i></a></div>
         <u></u>
         <div class="head-cont center">

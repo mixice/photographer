@@ -55,7 +55,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 <load></load>
 <section class="login center">
     <div class="login-main anime-zoom-in">
-        <div class="login-title"><h1 class="logo center"><i></i><span>mix<em>ice</em></span></h1></div>
+        <div class="login-title"><h1 class="logo center"><i><img contain src="../images/ico.svg"></i><span>mix<em>ice</em></span></h1></div>
         <div class="login-cont">
             <form class="form login-form" method="POST">
                 <item><i class="ico ico-user"></i><cont><input type="text" name="account" required></cont></item>
