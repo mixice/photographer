@@ -41,7 +41,6 @@ handleCommentSubmission($conn, 'photography', $id, $comment_enabled, "album.php?
 $comment_msg = $_GET['msg'] ?? '';
 extract(getCommentPagination($conn, 'photography', $id));
 $comment_form_action = "album.php?id=$id";
-$comment_pagination_base = "album.php?id=$id";
 
 include ('head.php');
 ?>
@@ -49,9 +48,9 @@ include ('head.php');
 <section class="article">
     <div class="article-title"><h3><?php echo htmlspecialchars($row['title']); ?></h3><span><?php echo substr($row['created_at'], 0, 10); ?></span></div>
     <div class="article-cont">
-        <ul class="album">
+        <ul class="album" zoom>
             <?php foreach ($images as $image): ?>
-            <li><a href="<?php echo htmlspecialchars($image); ?>" target="_blank"><img src="<?php echo htmlspecialchars($image); ?>" alt="<?php echo htmlspecialchars($row['title']); ?>" loading="lazy"></a></li>
+            <li><a href="<?php echo htmlspecialchars($image); ?>"><img src="<?php echo htmlspecialchars($image); ?>" alt="<?php echo htmlspecialchars($row['title']); ?>" loading="lazy"></a></li>
             <?php endforeach; ?>
         </ul>
     </div>
@@ -68,32 +67,4 @@ include ('head.php');
 
 <?php include __DIR__ . '/includes/comment-section.php'; ?>
 
-<swiper loop class="album-swiper anime-fade-in" style="display:none">
-    <swiper-wrapper>
-        <?php foreach ($images as $image): ?>
-            <swiper-slide><img contain src="<?php echo htmlspecialchars($image); ?>" loading="lazy"></swiper-slide>
-        <?php endforeach; ?>
-    </swiper-wrapper>
-    <swiper-arrow></swiper-arrow>
-    <a class="album-swiper-close ico ico-close"></a>
-</swiper>
-
-
 <?php include ('foot.php') ?>
-
-<script type="module">
-    const { $, $$ } = Uigg
-    const albumSwiper = $('.album-swiper')
-    $$('.album a').forEach(function(a, i) {
-        a.addEventListener('click', function(e) {
-            e.preventDefault()
-            albumSwiper.style.display = 'block'
-            albumSwiper.offsetHeight
-            albumSwiper.slideTo(i, false)
-        })
-    })
-
-    $('.album-swiper-close').addEventListener('click', function() {
-        albumSwiper.style.display = 'none'
-    })
-</script>

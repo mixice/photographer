@@ -27,7 +27,6 @@ handleCommentSubmission($conn, 'page', $row['id'], $comment_enabled, "page.php?s
 $comment_msg = $_GET['msg'] ?? '';
 extract(getCommentPagination($conn, 'page', $row['id']));
 $comment_form_action = "?slug=" . urlencode($slug);
-$comment_pagination_base = "?slug=" . urlencode($slug);
 
 include ('head.php');
 ?>

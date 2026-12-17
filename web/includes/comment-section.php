@@ -20,14 +20,7 @@
         <?php endif; ?>
     </ul>
     <?php if ($comment_pages > 1): ?>
-    <page>
-        <?php if ($comment_page > 1): ?>
-            <a class="line ico ico-alone-left" href="<?php echo htmlspecialchars($comment_pagination_base, ENT_QUOTES, 'UTF-8'); ?>&cpage=<?php echo $comment_page - 1; ?>"></a>
-        <?php endif; ?>
-        <?php if ($comment_page < $comment_pages): ?>
-            <a class="line ico ico-alone-right" href="<?php echo htmlspecialchars($comment_pagination_base, ENT_QUOTES, 'UTF-8'); ?>&cpage=<?php echo $comment_page + 1; ?>"></a>
-        <?php endif; ?>
-    </page>
+    <page total="<?php echo $comment_total; ?>" page="<?php echo $comment_page; ?>" limit="<?php echo $comment_limit; ?>" param="cpage"></page>
     <?php endif; ?>
 </section>
 <?php endif; ?>

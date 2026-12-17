@@ -25,4 +25,7 @@ ready(() => {
             }
         }
     }, 300)
+
+    // server-side pagination: reload with the new ?page= query
+    document.addEventListener('pagechange', () => location.reload())
 })

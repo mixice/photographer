@@ -46,7 +46,6 @@ handleCommentSubmission($conn, $type, $id, $comment_enabled, "article.php?type=$
 $comment_msg = $_GET['msg'] ?? '';
 extract(getCommentPagination($conn, $type, $id));
 $comment_form_action = "?type=$type&id=$id";
-$comment_pagination_base = "?type=$type&id=$id";
 
 include ('head.php');
 ?>

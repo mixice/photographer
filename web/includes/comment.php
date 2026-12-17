@@ -58,6 +58,8 @@ function getCommentPagination($conn, $target_type, $target_id, $page_size = 10, 
     return [
         'comment_page' => $comment_page,
         'comment_pages' => $comment_pages,
+        'comment_total' => $total_comments,
+        'comment_limit' => $page_size,
         'comment_list' => $comment_list,
     ];
 }
