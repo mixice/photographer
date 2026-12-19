@@ -1,25 +1,5 @@
 <?php
-if (!file_exists(dirname(__DIR__) . '/install.lock')) {
-    header('Location: ../install.php');
-    exit();
-}
-require_once('../db.php');
-
-if (isset($_GET['action']) && $_GET['action'] === 'logout') {
-    session_unset();
-    session_destroy();
-    header('Location: login.php');
-    exit();
-}
-
-if (!isset($_SESSION['loggedin']) || $_SESSION['loggedin'] !== true) {
-    header('Location: login.php');
-    exit();
-}
-
-header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-header('Pragma: no-cache');
-header('Expires: 0');
+require_once __DIR__ . '/init.php';
 
 $version_file = dirname(__DIR__) . '/version.json';
 $local = ['version' => '0.0.0', 'build' => ''];
@@ -34,182 +14,192 @@ $repo_sub = 'web';
 $raw_url = "https://raw.githubusercontent.com/{$github_user}/{$github_repo}/{$github_branch}/{$repo_sub}/version.json";
 $zip_url = "https://github.com/{$github_user}/{$github_repo}/archive/refs/heads/{$github_branch}.zip";
 
-$message = '';
-$message_type = '';
-$remote = null;
 $csrf = csrfToken();
 $can_update = empty(updateRequirementErrors(true));
 
-$action = $_SERVER['REQUEST_METHOD'] === 'POST'
-    ? ($_POST['action'] ?? '')
-    : ($_GET['action'] ?? '');
+// ------------------------------------------------------------------ actions (JSON)
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    header('Content-Type: application/json');
+    adminRequireCsrf();
 
-if ($action === '' && !$can_update) {
-    $message = updateRequirementMessage(updateRequirementErrors(true));
-    $message_type = 'error';
-}
+    $action = $_POST['action'] ?? '';
+    $message = '';
+    $message_type = 'info';
+    $remote = null;
+    $update_available = false;
 
-// ------------------------------------------------------------------ check
-if ($action === 'check') {
-    $missing = updateRequirementErrors(false);
-    if (!empty($missing)) {
-        $message = updateRequirementMessage($missing);
-        $message_type = 'error';
-    } else {
-        $remote_error = '';
-        $remote = fetchRemoteVersion($raw_url, $remote_error);
-        if (!$remote) {
-            $message = $remote_error;
+    // check
+    if ($action === 'check') {
+        $missing = updateRequirementErrors(false);
+        if (!empty($missing)) {
+            $message = updateRequirementMessage($missing);
             $message_type = 'error';
-        } elseif (version_compare($remote['version'], $local['version'], '>')) {
-            if ($can_update) {
-                $message = 'New version found: ' . htmlspecialchars($remote['version']);
-                $message_type = 'success';
-            } else {
-                $message = 'New version found: ' . htmlspecialchars($remote['version']) . ', but ' . updateRequirementMessage(updateRequirementErrors(true));
+        } else {
+            $remote_error = '';
+            $remote = fetchRemoteVersion($raw_url, $remote_error);
+            if (!$remote) {
+                $message = $remote_error;
                 $message_type = 'error';
+            } elseif (version_compare($remote['version'], $local['version'], '>')) {
+                $update_available = true;
+                if ($can_update) {
+                    $message = 'New version found: ' . htmlspecialchars($remote['version']);
+                    $message_type = 'success';
+                } else {
+                    $message = 'New version found: ' . htmlspecialchars($remote['version']) . ', but ' . updateRequirementMessage(updateRequirementErrors(true));
+                    $message_type = 'error';
+                }
+            } else {
+                $message = 'You are already on the latest version ' . htmlspecialchars($local['version']);
+                $message_type = 'info';
             }
-        } else {
-            $message = 'You are already on the latest version ' . htmlspecialchars($local['version']);
-            $message_type = 'info';
         }
-    }
-}
-
-// ------------------------------------------------------------------ do update
-if ($action === 'update') {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !validateCsrf($_POST['csrf_token'] ?? '')) {
-        $message = 'Invalid update request. Please refresh and try again.';
-        $message_type = 'error';
-    } elseif ($missing = updateRequirementErrors(true)) {
-        $message = updateRequirementMessage($missing);
-        $message_type = 'error';
-    } else {
-        // download
-        $tmp_zip = sys_get_temp_dir() . '/photographer_update_' . time() . '.zip';
-        $zip_data = @file_get_contents(cacheBustedUrl($zip_url), false, updateHttpContext(60));
-
-        if ($zip_data === false) {
-            $message = 'Failed to download update package. Check your network.';
-            $message_type = 'error';
-        } elseif (substr($zip_data, 0, 2) !== 'PK') {
-            $message = 'Downloaded update package is not a valid ZIP file. Please try again later.';
-            $message_type = 'error';
-        } elseif (file_put_contents($tmp_zip, $zip_data) === false) {
-            $message = 'Failed to write temp file. Check disk permissions.';
+    } elseif ($action === 'update') {
+        // update
+        if ($missing = updateRequirementErrors(true)) {
+            $message = updateRequirementMessage($missing);
             $message_type = 'error';
         } else {
-            // extract
-            $tmp_dir = sys_get_temp_dir() . '/photographer_update_extract_' . time();
-            mkdir($tmp_dir, 0755, true);
+            // download
+            $tmp_zip = sys_get_temp_dir() . '/photographer_update_' . time() . '.zip';
+            $zip_data = @file_get_contents(cacheBustedUrl($zip_url), false, updateHttpContext(60));
 
-            $zip = new ZipArchive();
-            if ($zip->open($tmp_zip) !== true) {
-                @unlink($tmp_zip);
-                deleteDir($tmp_dir);
-                $message = 'Failed to extract update package. File may be corrupted.';
+            if ($zip_data === false) {
+                $message = 'Failed to download update package. Check your network.';
+                $message_type = 'error';
+            } elseif (substr($zip_data, 0, 2) !== 'PK') {
+                $message = 'Downloaded update package is not a valid ZIP file. Please try again later.';
+                $message_type = 'error';
+            } elseif (file_put_contents($tmp_zip, $zip_data) === false) {
+                $message = 'Failed to write temp file. Check disk permissions.';
                 $message_type = 'error';
             } else {
-                $extracted = $zip->extractTo($tmp_dir);
-                $zip->close();
+                // extract
+                $tmp_dir = sys_get_temp_dir() . '/photographer_update_extract_' . time();
+                mkdir($tmp_dir, 0755, true);
 
-                if (!$extracted) {
+                $zip = new ZipArchive();
+                if ($zip->open($tmp_zip) !== true) {
                     @unlink($tmp_zip);
                     deleteDir($tmp_dir);
                     $message = 'Failed to extract update package. File may be corrupted.';
                     $message_type = 'error';
                 } else {
-                    // github zip structure: photographer-main/web/...
-                    $inner_dirs = glob($tmp_dir . '/*', GLOB_ONLYDIR);
-                    $repo_root = !empty($inner_dirs) ? $inner_dirs[0] : $tmp_dir;
-                    $src_root = $repo_root . '/' . $repo_sub;
+                    $extracted = $zip->extractTo($tmp_dir);
+                    $zip->close();
 
-                    if (!is_dir($src_root)) {
+                    if (!$extracted) {
                         @unlink($tmp_zip);
                         deleteDir($tmp_dir);
-                        $message = 'Update package structure is invalid. Expected web/ directory was not found.';
+                        $message = 'Failed to extract update package. File may be corrupted.';
                         $message_type = 'error';
                     } else {
-                        $project_root = dirname(__DIR__);
-                        $protected = ['db.php', 'uploads', 'install.lock'];
+                        // github zip structure: photographer-main/web/...
+                        $inner_dirs = glob($tmp_dir . '/*', GLOB_ONLYDIR);
+                        $repo_root = !empty($inner_dirs) ? $inner_dirs[0] : $tmp_dir;
+                        $src_root = $repo_root . '/' . $repo_sub;
 
-                        $copied = 0;
-                        $skipped = 0;
-                        $errors = [];
-
-                        $files = new RecursiveIteratorIterator(
-                            new RecursiveDirectoryIterator($src_root, RecursiveDirectoryIterator::SKIP_DOTS),
-                            RecursiveIteratorIterator::SELF_FIRST
-                        );
-
-                        foreach ($files as $file) {
-                            $rel_path = str_replace('\\', '/', substr($file->getPathname(), strlen($src_root) + 1));
-                            $dest = $project_root . '/' . $rel_path;
-
-                            // check protected
-                            $skip = false;
-                            foreach ($protected as $p) {
-                                if ($rel_path === $p || strpos($rel_path, $p . '/') === 0) {
-                                    $skip = true;
-                                    break;
-                                }
-                            }
-                            if ($skip) {
-                                $skipped++;
-                                continue;
-                            }
-
-                            if ($file->isDir()) {
-                                if (!is_dir($dest)) {
-                                    mkdir($dest, 0755, true);
-                                }
-                            } else {
-                                $dest_dir = dirname($dest);
-                                if (!is_dir($dest_dir)) {
-                                    mkdir($dest_dir, 0755, true);
-                                }
-                                if (copy($file->getPathname(), $dest)) {
-                                    $copied++;
-                                } else {
-                                    $errors[] = 'copy failed: ' . $rel_path;
-                                }
-                            }
-                        }
-
-                        // cleanup temp files
-                        @unlink($tmp_zip);
-                        deleteDir($tmp_dir);
-
-                        // reload local version after update
-                        if (file_exists($version_file)) {
-                            $local = json_decode(file_get_contents($version_file), true) ?: $local;
-                        }
-
-                        if (empty($errors)) {
-                            $message = "Update complete. {$copied} file(s) overwritten, {$skipped} protected file(s) preserved.";
-                            $message_type = 'success';
-                        } else {
-                            $message = "Update partially complete. {$copied} file(s) succeeded, errors: " . implode(', ', $errors);
+                        if (!is_dir($src_root)) {
+                            @unlink($tmp_zip);
+                            deleteDir($tmp_dir);
+                            $message = 'Update package structure is invalid. Expected web/ directory was not found.';
                             $message_type = 'error';
+                        } else {
+                            $project_root = dirname(__DIR__);
+                            $protected = ['db.php', 'uploads', 'install.lock'];
+
+                            $copied = 0;
+                            $skipped = 0;
+                            $errors = [];
+
+                            $files = new RecursiveIteratorIterator(
+                                new RecursiveDirectoryIterator($src_root, RecursiveDirectoryIterator::SKIP_DOTS),
+                                RecursiveIteratorIterator::SELF_FIRST
+                            );
+
+                            foreach ($files as $file) {
+                                $rel_path = str_replace('\\', '/', substr($file->getPathname(), strlen($src_root) + 1));
+                                $dest = $project_root . '/' . $rel_path;
+
+                                // check protected
+                                $skip = false;
+                                foreach ($protected as $p) {
+                                    if ($rel_path === $p || strpos($rel_path, $p . '/') === 0) {
+                                        $skip = true;
+                                        break;
+                                    }
+                                }
+                                if ($skip) {
+                                    $skipped++;
+                                    continue;
+                                }
+
+                                if ($file->isDir()) {
+                                    if (!is_dir($dest)) {
+                                        mkdir($dest, 0755, true);
+                                    }
+                                } else {
+                                    $dest_dir = dirname($dest);
+                                    if (!is_dir($dest_dir)) {
+                                        mkdir($dest_dir, 0755, true);
+                                    }
+                                    if (copy($file->getPathname(), $dest)) {
+                                        $copied++;
+                                    } else {
+                                        $errors[] = 'copy failed: ' . $rel_path;
+                                    }
+                                }
+                            }
+
+                            // cleanup temp files
+                            @unlink($tmp_zip);
+                            deleteDir($tmp_dir);
+
+                            // reload local version after update
+                            if (file_exists($version_file)) {
+                                $local = json_decode(file_get_contents($version_file), true) ?: $local;
+                            }
+
+                            if (empty($errors)) {
+                                $message = "Update complete. {$copied} file(s) overwritten, {$skipped} protected file(s) preserved.";
+                                $message_type = 'success';
+                            } else {
+                                $message = "Update partially complete. {$copied} file(s) succeeded, errors: " . implode(', ', $errors);
+                                $message_type = 'error';
+                            }
                         }
                     }
                 }
             }
         }
-    }
-}
 
-// reload version after potential update
-if (file_exists($version_file)) {
-    $local = json_decode(file_get_contents($version_file), true) ?: $local;
-}
-
-if ($action === 'update' && empty(updateRequirementErrors(false))) {
-    $remote_error = '';
-    $fresh_remote = fetchRemoteVersion($raw_url, $remote_error);
-    if ($fresh_remote) {
-        $remote = $fresh_remote;
+        // refresh remote info after a real update attempt
+        if (empty(updateRequirementErrors(false))) {
+            $remote_error = '';
+            $fresh_remote = fetchRemoteVersion($raw_url, $remote_error);
+            if ($fresh_remote) {
+                $remote = $fresh_remote;
+                $update_available = version_compare($remote['version'], $local['version'], '>');
+            }
+        }
+    } else {
+        $message = 'Unknown action';
+        $message_type = 'error';
     }
+
+    if (file_exists($version_file)) {
+        $local = json_decode(file_get_contents($version_file), true) ?: $local;
+    }
+
+    echo json_encode([
+        'message' => $message,
+        'type' => $message_type,
+        'remote' => $remote,
+        'local' => $local,
+        'update_available' => $update_available,
+        'can_update' => $can_update,
+    ], JSON_UNESCAPED_SLASHES);
+    exit;
 }
 
 function deleteDir($dir) {
@@ -275,38 +265,36 @@ function updateRequirementMessage($errors) {
     return 'Auto-update is unavailable: ' . implode('; ', $errors) . '. Please enable the required PHP extension(s) and try again.';
 }
 
-$js_msg = json_encode($message, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES);
-include ('head.php');
+$message = $can_update ? '' : updateRequirementMessage(updateRequirementErrors(true));
 ?>
 
-<div class="title"><h4>system update</h4></div>
+<div class="title"><h3>update</h3></div>
 <div class="content">
+    <div class="title"><h5>system update</h5></div>
     <div class="item">
         <div class="article">
-            <li>
-                <span>Current version: </span>
-                <span><?php echo htmlspecialchars($local['version']); ?></span>
-                <span>(<?php echo htmlspecialchars($local['build'] ?? '-'); ?>)</span>
-            </li>
-            <?php if ($remote): ?>
-            <li>
-                <span>Remote version: </span>
-                <span><?php echo htmlspecialchars($remote['version']); ?></span>
-                <span>(<?php echo htmlspecialchars($remote['build'] ?? '-'); ?>)</span>
-            </li>
-            <?php endif; ?>
+            <ul>
+                <li>
+                    <span>Current version: </span>
+                    <span id="local-version"><?php echo htmlspecialchars($local['version']); ?></span>
+                    <span>(<span id="local-build"><?php echo htmlspecialchars($local['build'] ?? '-'); ?></span>)</span>
+                </li>
+                <li id="remote-row" hidden>
+                    <span>Remote version: </span>
+                    <span id="remote-version"></span>
+                    <span>(<span id="remote-build"></span>)</span>
+                </li>
+            </ul>
         </div>
+        <?php if ($message): ?><div class="article"><p class="co-red"><?php echo htmlspecialchars($message); ?></p></div><?php endif; ?>
+        <?php if ($can_update): ?>
         <div class="form">
-            <?php if ($remote && $can_update && version_compare($remote['version'], $local['version'], '>')): ?>
-            <form method="POST" action="update.php" id="update-form">
-                <input type="hidden" name="action" value="update">
-                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8'); ?>">
-                <button type="submit" class="btn bg-green">update to v<?php echo htmlspecialchars($remote['version']); ?></button>
-            </form>
-            <?php else: ?>
-            <a href="?action=check" class="btn btn-submit">check for updates</a>
-            <?php endif; ?>
+            <div class="item">
+                <a class="btn" id="check-btn">check for updates</a>
+                <a class="btn bg-green" id="update-btn" hidden>update</a>
+            </div>
         </div>
+        <?php endif; ?>
         <reminder>
             <p>Protected files: db.php, uploads/, install.lock</p>
             <p>Update source: <a href="https://github.com/mixice/photographer" target="_blank"><u>https://github.com/mixice/photographer</u></a></p>
@@ -314,17 +302,44 @@ include ('head.php');
     </div>
 </div>
 
-<?php if ($message): ?>
 <script type="module">
-    ready(function (){
-        Uigg.alert(<?php echo $js_msg; ?>)
+    const csrf = <?php echo json_encode(csrfToken()); ?>;
+    const canUpdate = <?php echo json_encode($can_update); ?>;
+    const checkBtn = $('#check-btn')
+    const updateBtn = $('#update-btn')
+    const remoteRow = $('#remote-row')
+
+    const showRemote = remote => {
+        if (!remote) { remoteRow.hidden = true; return }
+        $('#remote-version').textContent = remote.version
+        $('#remote-build').textContent = remote.build || '-'
+        remoteRow.hidden = false
+    }
+
+    const call = async action => {
+        const res = await fetch('update.php', {
+            method: 'POST',
+            headers: { 'X-CSRF-Token': csrf },
+            body: new URLSearchParams({ action })
+        }).then(r => r.json()).catch(() => ({ message: 'Request failed', type: 'error' }))
+
+        if (res.local) {
+            $('#local-version').textContent = res.local.version
+            $('#local-build').textContent = res.local.build || '-'
+        }
+        showRemote(res.remote)
+        if (res.message) Uigg.alert(res.message)
+
+        if (res.update_available && canUpdate && updateBtn) {
+            updateBtn.hidden = false
+            updateBtn.textContent = 'update to v' + res.remote.version
+        }
+        if (action === 'update') adminRoute.refresh()
+    }
+
+    checkBtn?.addEventListener('click', () => call('check'))
+    updateBtn?.addEventListener('click', async () => {
+        if (!await Uigg.confirm('Update will overwrite files from GitHub main branch, confirm ?')) return
+        call('update')
     })
 </script>
-<?php endif; ?>
-
-
-</section>
-</section>
-</section>
-</body>
-</html>

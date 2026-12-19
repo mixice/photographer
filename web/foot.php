@@ -6,6 +6,5 @@
 </body>
 </html>
 <script type="module">
-    //server-side pagination: reload with the new query once <page> has pushed it
     document.addEventListener('pagechange', () => location.reload())
 </script>

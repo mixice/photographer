@@ -21,7 +21,7 @@ $comments = db()->query("SELECT id, name, content, created_at FROM comment WHERE
     </swiper>
     <?php if ($home_ticket): ?><div class="ticket absolute-5 center anime-fade-in-up"><?php echo sanitizeHtml($home_ticket); ?></div><?php endif; ?>
     <div class="light-logo absolute-2 anime-fade-in-down"><i class="ico ico-m"></i></div>
-    <div class="light-txt absolute-7 anime-fade-in-up"><h3><?php echo $site_title; ?><br>photographer</h3><span><?php echo htmlspecialchars($site_description) ?: 'Freeze the important moments in life'; ?></span></div>
+    <div class="light-txt absolute-7 anime-fade-in-up"><h3><?php echo $site_title ?? ''; ?><br>photographer</h3><span><?php echo htmlspecialchars($site_description) ?: 'Freeze the important moments in life'; ?></span></div>
     <div class="light-sns absolute-9 center anime-fade-in">
         <a pop="pop" class="ico ico-douyin"></a>
         <a pop="pop" class="ico ico-wechat"></a>
@@ -76,8 +76,6 @@ $comments = db()->query("SELECT id, name, content, created_at FROM comment WHERE
 </pop>
 
 <script type="module">
-    const { $, $$ } = Uigg
-
     //light
     document.body.prepend($('.light'))
 

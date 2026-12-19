@@ -44,8 +44,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 
 <link rel="shortcut icon" href="../images/ico.svg">
 <link rel="stylesheet" href="//ui.gg/lib/uigg.css">
-<link rel="stylesheet" href="//ui.gg/uigg/admin/styles/admin.css">
-<link rel="stylesheet" href="styles/styles.css">
+<link rel="stylesheet" href="styles/admin.css">
 
 <script type="module" src="//ui.gg/lib/uigg.js"></script>
 <script type="module" src="js/admin.js"></script>
@@ -58,8 +57,8 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         <div class="login-title"><h1 class="logo center"><i><img contain src="../images/ico.svg"></i><span>mix<em>ice</em></span></h1></div>
         <div class="login-cont">
             <form class="form login-form" method="POST">
-                <item><i class="ico ico-user"></i><cont><input type="text" name="account" required></cont></item>
-                <item><i class="ico ico-password"></i><cont><div class="input"><input type="password" name="password" required><o class="password"></o></div></cont></item>
+                <item><i class="ico ico-user"></i><cont><input type="text" name="account" placeholder="account" autocomplete="username" required></cont></item>
+                <item><i class="ico ico-password"></i><cont><div class="input"><input type="password" name="password" placeholder="password" autocomplete="current-password" required><o class="password"></o></div></cont></item>
                 <item><cont><button type="submit" class="btn">login</button></cont></item>
             </form>
         </div>

@@ -1,33 +1,32 @@
 <?php
-include ('head.php');
+require_once __DIR__ . '/init.php';
 
 $page_size = 20;
-$current_page = isset($_GET['page']) ? max(1, intval($_GET['page'])) : 1;
-$keyword = isset($_GET['keyword']) ? trim($_GET['keyword']) : '';
+$current_page = max(1, intval($_GET['page'] ?? 1));
+$keyword = trim($_GET['keyword'] ?? '');
 
-// delete
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete') {
-    if (!validateCsrf($_POST['csrf_token'] ?? '')) {
-        die('Invalid request');
+// toggle status / delete
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    header('Content-Type: application/json');
+    adminRequireCsrf();
+    $id = intval($_POST['id'] ?? 0);
+    $action = $_POST['action'] ?? '';
+    if ($action === 'toggle') {
+        $stmt = $conn->prepare("UPDATE comment SET status = IF(status=1, 0, 1) WHERE id = ?");
+        $stmt->bind_param('i', $id);
+        $stmt->execute();
+        $stmt->close();
+        echo json_encode(['success' => true]);
+    } elseif ($action === 'delete') {
+        $stmt = $conn->prepare("DELETE FROM comment WHERE id = ?");
+        $stmt->bind_param('i', $id);
+        $stmt->execute();
+        $stmt->close();
+        echo json_encode(['success' => true]);
+    } else {
+        echo json_encode(['error' => 'Unknown action']);
     }
-    $id = intval($_POST['id']);
-    $del_stmt = $conn->prepare("DELETE FROM comment WHERE id = ?");
-    $del_stmt->bind_param('i', $id);
-    $del_stmt->execute();
-    $del_stmt->close();
-    header("Location: comment.php?page=1");
-    exit();
-}
-
-// toggle status
-if (isset($_GET['action']) && $_GET['action'] === 'toggle') {
-    $id = intval($_GET['id']);
-    $toggle_stmt = $conn->prepare("UPDATE comment SET status = IF(status=1, 0, 1) WHERE id = ?");
-    $toggle_stmt->bind_param('i', $id);
-    $toggle_stmt->execute();
-    $toggle_stmt->close();
-    header("Location: comment.php?page=" . $current_page);
-    exit();
+    exit;
 }
 
 // query
@@ -69,75 +68,96 @@ if ($list->num_rows > 0) {
         while ($p = $res->fetch_assoc()) $page_slugs[$p['id']] = $p['slug'];
     }
 }
-$list = $rows;
-$csrf = csrfToken();
 ?>
 
-<div class="title"><h4>comment</h4></div>
+<div class="title"><h3>comment</h3></div>
 <div class="content">
-    <div class="title"><h5>comment list</h5></div>
+    <div class="title">
+        <h5>comment list</h5><cite><?php echo $total; ?> item(s)</cite>
+    </div>
     <div class="item">
-        <form class="form filter" method="GET">
-            <input type="hidden" name="page" value="1">
-            <item><cont><input type="text" name="keyword" value="<?php echo htmlspecialchars($keyword); ?>"></cont></item>
-            <item><cont><button class="btn">search</button></cont></item>
+        <form class="form filter" id="filterForm">
+            <item><alia>keyword</alia>
+                <cont><input type="text" name="keyword" value="<?php echo htmlspecialchars($keyword); ?>" placeholder="name / content"></cont>
+            </item>
+            <item><cont><button type="submit" class="btn">search</button></cont></item>
         </form>
-        <table  class="table">
+        <table class="table" stack>
             <thead>
                 <tr><th>ID</th><td>name</td><td>email</td><td>comment</td><td>type</td><td>time</td><td>display</td><td>control</td></tr>
             </thead>
             <tbody>
-                <?php if (!empty($list)): ?>
-                    <?php foreach ($list as $row): ?>
-                    <?php
-                    if ($row['target_type'] === 'page') {
-                        $link = '/page.php?slug=' . urlencode($page_slugs[$row['target_id']] ?? '');
-                    } else {
-                        $link = '/article.php?type=' . $row['target_type'] . '&id=' . $row['target_id'];
-                    }
-                    ?>
-                    <tr>
-                        <th><?php echo $row['id']; ?></th>
-                        <td><?php echo htmlspecialchars($row['name']); ?></td>
-                        <td><?php echo htmlspecialchars($row['email'] ?? '-'); ?></td>
-                        <td><?php echo htmlspecialchars(mb_substr($row['content'], 0, 50)); ?></td>
-                        <td><?php echo htmlspecialchars($row['target_type']); ?></td>
-                        <td><?php echo substr($row['created_at'], 0, 10); ?></td>
-                        <td><o class="toggle<?php echo $row['status'] ? ' active' : ''; ?>" onclick="location.href='comment.php?action=toggle&id=<?php echo $row['id']; ?>&page=<?php echo $current_page; ?>'"></o></td>
-                        <td><a class="ico ico-link" href="<?php echo htmlspecialchars($link, ENT_QUOTES, 'UTF-8'); ?>" target="_blank"></a>
-                            <button type="button" class="ico ico-delete co-red" onclick="del(<?=$row['id']?>)"></button>
-                        </td>
-                    </tr>
-                    <?php endforeach; ?>
-                <?php else: ?>
-                    <tr><td colspan="100">Empty</td></tr>
-                <?php endif; ?>
+                <?php foreach ($rows as $row): ?>
+                <?php
+                if ($row['target_type'] === 'page') {
+                    $link = '/page.php?slug=' . urlencode($page_slugs[$row['target_id']] ?? '');
+                } else {
+                    $link = '/article.php?type=' . $row['target_type'] . '&id=' . $row['target_id'];
+                }
+                ?>
+                <tr>
+                    <th><?php echo $row['id']; ?></th>
+                    <td><?php echo htmlspecialchars($row['name']); ?></td>
+                    <td><?php echo htmlspecialchars($row['email'] ?: '-'); ?></td>
+                    <td><?php echo htmlspecialchars(mb_substr($row['content'], 0, 50)); ?></td>
+                    <td><?php echo htmlspecialchars($row['target_type']); ?></td>
+                    <td><?php echo substr($row['created_at'], 0, 10); ?></td>
+                    <td><o class="toggle<?php echo $row['status'] ? ' active' : ''; ?>" data-id="<?php echo $row['id']; ?>"></o></td>
+                    <td>
+                        <a class="ico ico-link" href="<?php echo htmlspecialchars($link, ENT_QUOTES, 'UTF-8'); ?>" target="_blank"></a>
+                        <button type="button" class="ico ico-delete co-red" data-id="<?php echo $row['id']; ?>"></button>
+                    </td>
+                </tr>
+                <?php endforeach; ?>
             </tbody>
         </table>
-        <page total="<?php echo $total; ?>" page="<?php echo $current_page; ?>" limit="<?php echo $page_size; ?>" param="page"></page>
+        <?php if (empty($rows)): ?><empty><div><i class="ico ico-emot-pain"></i>no result</div></empty><?php endif; ?>
+        <page total="<?php echo $total; ?>" page="<?php echo $current_page; ?>" limit="<?php echo $page_size; ?>"></page>
     </div>
 </div>
 
-<form id="del-form" method="POST" style="display:none">
-    <input type="hidden" name="action" value="delete">
-    <input type="hidden" name="id" id="del-id">
-    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8'); ?>">
-</form>
-
 <script type="module">
-    const { $, confirm } = Uigg
-    window.del = id => {
-        confirm('Confirm delete ?').then(r => {
-            if(r){
-                $('#del-id').value = id
-                $('#del-form').submit()
-            }
-        })
-    }
-</script>
+    const csrf = <?php echo json_encode(csrfToken()); ?>;
+    const keyword = <?php echo json_encode($keyword, JSON_UNESCAPED_SLASHES); ?>;
 
-</section>
-</section>
-</section>
-</body>
-</html>
+    const filterForm = $('#filterForm')
+    filterForm.addEventListener('submit', e => {
+        e.preventDefault()
+        const kw = filterForm.keyword.value.trim()
+        adminRoute.go('comment', kw ? 'keyword=' + encodeURIComponent(kw) : '')
+    })
+
+    const post = body => fetch('comment.php', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': csrf },
+        body: new URLSearchParams(body)
+    }).then(res => res.json()).catch(() => ({ error: 'Request failed' }))
+
+    const table = $('table.table')
+    table.addEventListener('click', async e => {
+        const toggle = e.target.closest('o.toggle')
+        if (toggle) {
+            // initToggle already flipped the class on click; revert if the request fails
+            const res = await post({ action: 'toggle', id: toggle.dataset.id })
+            if (!res.success) {
+                toggle.classList.toggle('active')
+                Uigg.alert(res.error || 'Failed')
+            }
+            return
+        }
+        const btn = e.target.closest('.ico-delete')
+        if (!btn) return
+        if (!await Uigg.confirm('Confirm delete this comment ?')) return
+        btn.disabled = true
+        const res = await post({ action: 'delete', id: btn.dataset.id })
+        if (res.success) adminRoute.refresh()
+        else { btn.disabled = false; Uigg.alert(res.error || 'Failed') }
+    })
+
+    $('page')?.addEventListener('pagechange', e => {
+        const qs = new URLSearchParams()
+        if (keyword) qs.set('keyword', keyword)
+        if (e.detail.page > 1) qs.set('page', e.detail.page)
+        adminRoute.go('comment', qs.toString())
+    })
+</script>

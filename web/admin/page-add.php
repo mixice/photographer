@@ -1,11 +1,9 @@
 <?php
-ob_start();
-error_reporting(0);
-require_once('../db.php');
+require_once __DIR__ . '/init.php';
 
 $id = intval($_POST['id'] ?? $_GET['id'] ?? 0);
 
-// slug check — before head.php
+// slug availability check — JSON, requested before typing finishes
 if (isset($_GET['check']) && $_GET['check']) {
     header('Content-Type: application/json');
     $slug = preg_replace('/[^a-z0-9\-]/', '', strtolower(trim($_GET['check'])));
@@ -25,19 +23,11 @@ if (isset($_GET['check']) && $_GET['check']) {
     exit;
 }
 
-// Auth
-if (!isset($_SESSION['loggedin']) || $_SESSION['loggedin'] !== true) {
-    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-        echo json_encode(['error' => 'Unauthorized'], JSON_UNESCAPED_SLASHES);
-        exit;
-    }
-    header('Location: login.php');
-    exit;
-}
-
-// POST — before head.php to keep JSON clean
+// POST — JSON endpoint, handled before any markup is rendered
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    ob_clean();
+    header('Content-Type: application/json');
+    adminRequireCsrf();
+
     $row = null;
     if ($id) {
         $row_stmt = $conn->prepare("SELECT * FROM page WHERE id = ?");
@@ -56,13 +46,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $created_at = buildDatetime($date_input, $existing_date);
     if (!$created_at) {
         echo json_encode(['error' => 'Invalid date: expected YYYY-MM-DD (year 1000-9999)'], JSON_UNESCAPED_SLASHES);
-        exit();
+        exit;
     }
     $slug = preg_replace('/[^a-z0-9\-]/', '', strtolower($slug));
 
     if (empty($title) || empty($slug)) {
         echo json_encode(['error' => 'Title and url are required !'], JSON_UNESCAPED_SLASHES);
-        exit();
+        exit;
     } elseif ($id) {
         $content = moveTmpFiles($content, 'page');
         cleanUnusedFiles('', '', $row['content'] ?? '', $content);
@@ -72,11 +62,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $ok = $stmt->execute();
         } catch (Throwable $e) {
             echo json_encode(['error' => 'Database error: ' . $e->getMessage()], JSON_UNESCAPED_SLASHES);
-            exit();
+            exit;
         }
         if ($ok) {
             echo json_encode(['success' => true, 'redirect' => "page-add.php?id=$id&msg=saved"], JSON_UNESCAPED_SLASHES);
-            exit();
+            exit;
         }
     } else {
         $content = moveTmpFiles($content, 'page');
@@ -87,20 +77,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $new_id = $stmt->insert_id;
         } catch (Throwable $e) {
             echo json_encode(['error' => 'Database error: ' . $e->getMessage()], JSON_UNESCAPED_SLASHES);
-            exit();
+            exit;
         }
         if ($ok) {
             echo json_encode(['success' => true, 'redirect' => "page-add.php?id=" . $new_id . "&msg=added"], JSON_UNESCAPED_SLASHES);
-            exit();
+            exit;
         }
     }
     echo json_encode(['error' => 'Failed: ' . addslashes($conn->error)], JSON_UNESCAPED_SLASHES);
-    exit();
+    exit;
 }
 
-include ('head.php');
-
-// GET: query row for form display
+// GET — fragment markup
 $row = null;
 if ($id) {
     $row_stmt = $conn->prepare("SELECT * FROM page WHERE id = ?");
@@ -120,18 +108,22 @@ $msg = $_GET['msg'] ?? '';
 if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved successfully !';
 ?>
 
-<div class="title"><h4>page</h4></div>
+<div class="title"><h3>page</h3></div>
 <div class="content">
-    <div class="title"><h5><?php echo $heading; ?></h5></div>
+    <div class="title">
+        <h5><?php echo $heading; ?></h5><u></u>
+        <a class="btn btn-empty" link="page" href="#page">back</a>
+    </div>
     <div class="item">
         <form class="form" id="pageForm" auto>
+            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(csrfToken(), ENT_QUOTES, 'UTF-8'); ?>">
             <?php if ($id): ?><input type="hidden" name="id" value="<?php echo $id; ?>"><?php endif; ?>
             <item><alia>title</alia>
                 <cont><input class="wide-80" type="text" name="title" value="<?php echo $title_val; ?>" required></cont>
             </item>
             <item><alia>url</alia>
                 <cont><input class="wide-40" type="text" name="slug" value="<?php echo $slug_val; ?>" required></cont>
-                <hint id="slug-tip" class="co-red" style="display:none"></hint>
+                <hint id="slug-tip" class="co-red" hidden></hint>
             </item>
             <item><alia>date</alia>
                 <cont><input class="wide-20" type="date" name="created_at" value="<?php echo $date_val; ?>" min="1000-01-01" max="9999-12-31"></cont>
@@ -140,63 +132,58 @@ if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved success
                 <cont><o class="toggle" name="comment_enabled"></o></cont>
             </item>
             <item><alia>content</alia>
-                <cont><textarea class="editor-upload" upload="upload.php" name="content"><?php echo $content_val; ?></textarea></cont>
+                <cont><textarea class="editor-upload" upload="upload.php" name="content"><?php echo htmlspecialchars($content_val, ENT_NOQUOTES, 'UTF-8'); ?></textarea></cont>
             </item>
             <item><alia></alia>
-                <cont><a class="btn btn-submit" submit id="btn-submit">submit</a></cont>
+                <cont><a class="btn btn-submit" submit>submit</a></cont>
             </item>
         </form>
     </div>
 </div>
 
 <script type="module">
-    const { $, alert } = Uigg
-    ready(() => {
-        <?php if ($msg): ?>
-        alert('<?php echo $msg_text; ?>')
-        history.replaceState(null, '', location.pathname + location.search.replace(/&?msg=\w+/, ''))
-        <?php endif; ?>
+    const message = <?php echo json_encode($msg ? $msg_text : '', JSON_UNESCAPED_SLASHES); ?>;
 
-        var slugOk = true
-        const f = $('#pageForm')
+    if (message) {
+        Uigg.alert(message)
+        // drop msg from the route hash so a refresh will not repeat the alert
+        const [key, qs = ''] = location.hash.slice(1).split('?')
+        const params = new URLSearchParams(qs)
+        params.delete('msg')
+        const rest = params.toString()
+        history.replaceState(null, '', location.pathname + location.search + '#' + key + (rest ? '?' + rest : ''))
+    }
 
-        f.setData({
-            comment_enabled: <?php echo json_encode($comment_enabled_bool); ?>,
-        })
+    let slugOk = true
+    const f = $('#pageForm')
+    const id = <?php echo json_encode($id); ?>
 
-        $('input[name=slug]').addEventListener('blur', function () {
-            var v = this.value.trim()
-            if (!v) return
-            var tip = document.getElementById('slug-tip')
-            tip.style.display = 'none'
-            slugOk = true
-            fetch('page-add.php?check=' + encodeURIComponent(v))
-                .then(function (r) { return r.json() })
-                .then(function (r) {
-                    if (!r.ok) {
-                        tip.textContent = 'This url already exists !'
-                        tip.style.display = ''
-                        slugOk = false
-                    } else {
-                        tip.style.display = 'none'
-                        slugOk = true
-                    }
-                })
-        })
-
-        f.onSubmit = async (data) => {
-            if (!slugOk) { alert('This url already exists !'); return }
-            if (typeof tinymce !== 'undefined') tinymce.triggerSave()
-            const resp = await fetch('page-add.php', { method: 'POST', body: f.toFormData() })
-            const result = await resp.json().catch(() => ({ error: 'Server error' }))
-            if (result.success) location.href = result.redirect
-            else alert(result.error || 'Failed')
-        }
+    f.setData({
+        comment_enabled: <?php echo json_encode($comment_enabled_bool); ?>,
     })
-</script>
 
-</section>
-</section>
-</section>
-</body>
-</html>
+    $('input[name=slug]').addEventListener('blur', function () {
+        const v = this.value.trim()
+        if (!v) return
+        const tip = $('#slug-tip')
+        tip.hidden = true
+        slugOk = true
+        fetch('page-add.php?check=' + encodeURIComponent(v) + (id ? '&id=' + id : ''), { headers: { 'X-Admin-Fragment': '1' } })
+            .then(r => r.json())
+            .then(r => {
+                if (!r.ok) {
+                    tip.textContent = 'This url already exists !'
+                    tip.hidden = false
+                    slugOk = false
+                }
+            })
+    })
+
+    f.onSubmit = async () => {
+        if (!slugOk) { Uigg.alert('This url already exists !'); return }
+        const resp = await fetch('page-add.php', { method: 'POST', body: f.toFormData() })
+        const result = await resp.json().catch(() => ({ error: 'Server error' }))
+        if (result.success) adminRoute.to(result.redirect)
+        else Uigg.alert(result.error || 'Failed')
+    }
+</script>

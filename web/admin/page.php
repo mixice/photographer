@@ -1,23 +1,26 @@
 <?php
-include ('head.php');
+require_once __DIR__ . '/init.php';
 
 $page_size = 20;
-$current_page = isset($_GET['page']) ? max(1, intval($_GET['page'])) : 1;
-$keyword = isset($_GET['keyword']) ? trim($_GET['keyword']) : '';
+$current_page = max(1, intval($_GET['page'] ?? 1));
+$keyword = trim($_GET['keyword'] ?? '');
 
 // delete
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete') {
-    if (!validateCsrf($_POST['csrf_token'] ?? '')) {
-        die('Invalid request');
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    header('Content-Type: application/json');
+    adminRequireCsrf();
+    if (($_POST['action'] ?? '') !== 'delete') {
+        echo json_encode(['error' => 'Unknown action']);
+        exit;
     }
-    $id = intval($_POST['id']);
+    $id = intval($_POST['id'] ?? 0);
     deleteRecordWithFiles('page', $id, [], ['content']);
     $del_stmt = $conn->prepare("DELETE FROM comment WHERE target_type='page' AND target_id=?");
     $del_stmt->bind_param('i', $id);
     $del_stmt->execute();
     $del_stmt->close();
-    header("Location: page.php?page=1");
-    exit();
+    echo json_encode(['success' => true]);
+    exit;
 }
 
 // query
@@ -43,65 +46,73 @@ if (!empty($params)) {
 } else {
     $list = $conn->query($list_sql);
 }
-$csrf = csrfToken();
 ?>
 
-<div class="title"><h4>page</h4></div>
+<div class="title"><h3>page</h3></div>
 <div class="content">
-    <div class="title"><h5>page list</h5><u></u><a class="btn" href="page-add.php">add</a></div>
+    <div class="title">
+        <h5>page list</h5><cite><?php echo $total; ?> item(s)</cite><u></u>
+        <a class="btn" link="page-add" href="#page-add">add</a>
+    </div>
     <div class="item">
-        <form class="form filter" method="GET">
-            <input type="hidden" name="page" value="1">
-            <item><cont><input type="text" name="keyword" value="<?php echo htmlspecialchars($keyword); ?>"></cont></item>
-            <item><cont><button class="btn">search</button></cont></item>
+        <form class="form filter" id="filterForm">
+            <item><alia>keyword</alia>
+                <cont><input type="text" name="keyword" value="<?php echo htmlspecialchars($keyword); ?>" placeholder="title / url"></cont>
+            </item>
+            <item><cont><button type="submit" class="btn">search</button></cont></item>
         </form>
-        <table class="table">
+        <table class="table" stack>
             <thead>
                 <tr><th>ID</th><td>title</td><td>url</td><td>time</td><td>control</td></tr>
             </thead>
             <tbody>
-                <?php if ($list->num_rows > 0): ?>
-                    <?php while ($row = $list->fetch_assoc()): ?>
-                    <tr>
-                        <th><?php echo $row['id']; ?></th>
-                        <td><?php echo htmlspecialchars($row['title']); ?></td>
-                        <td><?php echo htmlspecialchars($row['slug']); ?></td>
-                        <td><?php echo substr($row['created_at'], 0, 10); ?></td>
-                        <td><a class="ico ico-link" href="/page.php?slug=<?=htmlspecialchars($row['slug'])?>" target="_blank"></a>
-                            <a class="ico ico-edit co-green" href="page-add.php?id=<?php echo $row['id']; ?>"></a>
-                            <button type="button" class="ico ico-delete co-red" onclick="del(<?=$row['id']?>)"></button>
-                        </td>
-                    </tr>
-                    <?php endwhile; ?>
-                <?php else: ?>
-                    <tr><td colspan="100">Empty</td></tr>
-                <?php endif; ?>
+                <?php while ($row = $list->fetch_assoc()): ?>
+                <tr>
+                    <th><?php echo $row['id']; ?></th>
+                    <td><?php echo htmlspecialchars($row['title']); ?></td>
+                    <td><?php echo htmlspecialchars($row['slug']); ?></td>
+                    <td><?php echo substr($row['created_at'], 0, 10); ?></td>
+                    <td>
+                        <a class="ico ico-link" href="/page.php?slug=<?php echo htmlspecialchars($row['slug']); ?>" target="_blank"></a>
+                        <a class="ico ico-edit co-green" link="page-add?id=<?php echo $row['id']; ?>" href="#page-add?id=<?php echo $row['id']; ?>"></a>
+                        <button type="button" class="ico ico-delete co-red" data-id="<?php echo $row['id']; ?>"></button>
+                    </td>
+                </tr>
+                <?php endwhile; ?>
             </tbody>
         </table>
-        <page total="<?php echo $total; ?>" page="<?php echo $current_page; ?>" limit="<?php echo $page_size; ?>" param="page"></page>
+        <?php if ($list->num_rows === 0): ?><empty><div><i class="ico ico-emot-pain"></i>no result</div></empty><?php endif; ?>
+        <page total="<?php echo $total; ?>" page="<?php echo $current_page; ?>" limit="<?php echo $page_size; ?>"></page>
     </div>
 </div>
 
-<form id="del-form" method="POST" style="display:none">
-    <input type="hidden" name="action" value="delete">
-    <input type="hidden" name="id" id="del-id">
-    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8'); ?>">
-</form>
-
 <script type="module">
-    const { $, confirm } = Uigg
-    window.del = id => {
-        confirm('Delete will remove related files and comments, confirm ?').then(r => {
-            if(r){
-                $('#del-id').value = id
-                $('#del-form').submit()
-            }
-        })
-    }
-</script>
+    const csrf = <?php echo json_encode(csrfToken()); ?>;
+    const keyword = <?php echo json_encode($keyword, JSON_UNESCAPED_SLASHES); ?>;
 
-</section>
-</section>
-</section>
-</body>
-</html>
+    const filterForm = $('#filterForm')
+    filterForm.addEventListener('submit', e => {
+        e.preventDefault()
+        const kw = filterForm.keyword.value.trim()
+        adminRoute.go('page', kw ? 'keyword=' + encodeURIComponent(kw) : '')
+    })
+
+    $('table.table').addEventListener('click', async e => {
+        const btn = e.target.closest('.ico-delete')
+        if (!btn) return
+        if (!await Uigg.confirm('Delete will remove related files and comments, confirm ?')) return
+        const body = new URLSearchParams({ action: 'delete', id: btn.dataset.id })
+        btn.disabled = true
+        const result = await fetch('page.php', { method: 'POST', headers: { 'X-CSRF-Token': csrf }, body })
+            .then(res => res.json()).catch(() => ({ error: 'Request failed' }))
+        if (result.success) adminRoute.refresh()
+        else { btn.disabled = false; Uigg.alert(result.error || 'Failed') }
+    })
+
+    $('page')?.addEventListener('pagechange', e => {
+        const qs = new URLSearchParams()
+        if (keyword) qs.set('keyword', keyword)
+        if (e.detail.page > 1) qs.set('page', e.detail.page)
+        adminRoute.go('page', qs.toString())
+    })
+</script>

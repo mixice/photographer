@@ -1,47 +1,64 @@
 <?php
-include ('head.php');
+require_once __DIR__ . '/init.php';
 
-$photo_count = $conn->query("SELECT COUNT(*) FROM photography")->fetch_row()[0];
-$stand_count = $conn->query("SELECT COUNT(*) FROM standpoint")->fetch_row()[0];
-$page_count = $conn->query("SELECT COUNT(*) FROM page")->fetch_row()[0];
-$comment_count = $conn->query("SELECT COUNT(*) FROM comment WHERE status = 0")->fetch_row()[0];
+header('Content-Type: text/html; charset=utf-8');
+$settings = getSettings($conn);
+$admin_name = htmlspecialchars($settings['account'] ?? 'admin', ENT_QUOTES, 'UTF-8');
 ?>
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="keywords" content="">
+<meta name="description" content="">
+<meta name="author" content="">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="google" content="notranslate">
+<title>Admin</title>
 
-<div class="title"><h4>statistics</h4></div>
-<div class="content">
-    <div class="item">
-        <div class="statistics">
-            <li><span>photography</span><h3><?php echo $photo_count; ?></h3>
-                <a href="photography-add.php" class="btn btn-med btn-empty">add</a>
-            </li>
-            <li><span>standpoint</span><h3 class="co-tomato"><?php echo $stand_count; ?></h3>
-                <a href="standpoint-add.php" class="btn btn-med btn-empty co-tomato">add</a>
-            </li>
-            <li><span>page</span><h3 class="co-sapphire"><?php echo $page_count; ?></h3>
-                <a href="page-add.php" class="btn btn-med btn-empty co-sapphire">add</a>
-            </li>
-            <li><span>new comment</span><h3 class="co-green"><?php echo $comment_count; ?></h3>
-                <a href="comment.php" class="btn btn-med btn-empty co-green">read</a>
-            </li>
+<link rel="shortcut icon" href="../images/ico.svg">
+<link rel="stylesheet" href="//ui.gg/lib/uigg.css">
+<link rel="stylesheet" href="styles/admin.css">
+
+<script src="//ui.gg/lib/editor/editor.js"></script>
+<script type="module" src="//ui.gg/lib/uigg.js"></script>
+<script type="module" src="js/admin.js"></script>
+</head>
+
+<body>
+<load></load>
+<section class="admin flex flex-column">
+    <section class="head center">
+        <a link="home" href="#home"><h1 class="logo center"><i><img contain src="../images/ico.svg"></i><span>mix<em>ice</em></span></h1></a>
+        <div class="head-cont center">
+            <a class="btn sider-toggle"><i class="ico ico-menu"></i></a>
         </div>
-    </div>
-</div>
-<div class="title"><h4>explanation</h4></div>
-<div class="contant">
-    <div class="title"><h5>program description</h5></div>
-    <div class="item">
-        <div class="article">
-            <ul>
-                <li>This program is prohibited for commercial users</li>
-                <li>If you have any questions, please contact mixice@mixice.com</li>
-            </ul>
+        <u></u>
+        <div class="head-cont center">
+            <div class="head-info center">
+                <span>welcome<em><?php echo $admin_name; ?></em></span>
+                <a class="fullscreen co-orange"></a>
+                <a href="logout.php" class="ico ico-close co-red" title="logout"></a>
+            </div>
         </div>
-    </div>
-</div>
-
-
-</section>
-</section>
+    </section>
+    <section class="subject">
+        <section class="sider">
+            <fold>
+                <h6>basic</h6>
+                <fold-group><fold-title><a link="home" href="#home"><i class="ico ico-home"></i>home</a></fold-title></fold-group>
+                <fold-group><fold-title><a link="set" href="#set"><i class="ico ico-set"></i>setting</a></fold-title></fold-group>
+                <h6>content</h6>
+                <fold-group><fold-title><a link="photography" href="#photography"><i class="ico ico-image"></i>photography</a></fold-title></fold-group>
+                <fold-group><fold-title><a link="standpoint" href="#standpoint"><i class="ico ico-emot"></i>standpoint</a></fold-title></fold-group>
+                <fold-group><fold-title><a link="page" href="#page"><i class="ico ico-document"></i>page</a></fold-title></fold-group>
+                <h6>other</h6>
+                <fold-group><fold-title><a link="comment" href="#comment"><i class="ico ico-talk-info"></i>comment</a></fold-title></fold-group>
+                <fold-group><fold-title><a link="update" href="#update"><i class="ico ico-download"></i>update</a></fold-title></fold-group>
+            </fold>
+        </section>
+        <section class="clause"></section>
+    </section>
 </section>
 </body>
 </html>

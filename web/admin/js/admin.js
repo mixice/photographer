@@ -1,31 +1,72 @@
 ready(() => {
-	const { $, $$ } = Uigg
-	$$('.sider-toggle').forEach(el => {
-		el.addEventListener('click', () => {
-			const sider = $('.sider')
-			sider.style.display = sider.offsetParent ? 'none' : 'block'
-		})
-	})
-	const pageName = location.pathname.split('/').pop().split('.')[0]
-	$$(`.sider a[href="${pageName}.php"]`).forEach(el => {
-		const group = el.closest('fold-group')
-		if (group) group.classList.add('active')
-	})
+    const clause = $('.clause')
+    const sider = $('.sider')
+    if (!clause) return
 
-    // editor image max-width fix
-    var t = setInterval(function(){
-        var d = $('iframe')
-        if (d) {
-            var dc = d.contentDocument
-            if (dc) {
-                var s = dc.createElement('style')
-                s.textContent = 'img{max-width:100%;height:auto}'
-                dc.head.appendChild(s)
-                clearInterval(t)
-            }
+    // tinymce never releases an instance by itself, and the router empties the panel before loading
+    const killEditors = () => {
+        const tm = window.tinymce
+        if (!tm || !tm.get) return
+        tm.get().forEach(ed => ed.remove())
+    }
+
+    // several rows may share one page, so highlight the clicked one
+    const setActive = (url, target) => {
+        const links = $$('.sider a[link]')
+        const hit = (target && links.includes(target))
+            ? target
+            : links.find(a => {
+                const v = a.getAttribute('link')
+                return v && !v.includes('?') && v === url
+            })
+        $$('.sider fold-group').forEach(g => g.classList.remove('active'))
+        links.forEach(a => a.classList.toggle('active', a === hit))
+        if (!hit) return
+        hit.closest('fold-group')?.classList.add('active')
+    }
+
+    // fragments are PHP endpoints: pass the route query and flag the request
+    const loader = (key, qs) => fetch(key + '.php' + (qs ? '?' + qs : ''), {
+        headers: { 'X-Admin-Fragment': '1' }
+    }).then(res => {
+        if (!res.ok) {
+            const err = new Error(key + ' ' + res.status)
+            err.status = res.status
+            throw err
         }
-    }, 300)
+        return res.text()
+    })
 
-    // server-side pagination: reload with the new ?page= query
-    document.addEventListener('pagechange', () => location.reload())
+    const router = Uigg.router({
+        el: clause,
+        default: 'home',
+        cache: false,
+        load: '',
+        loader,
+        title: (hash, key) => 'Admin - ' + key,
+        before: killEditors
+    })
+
+    document.addEventListener('uigg:route', e => {
+        setActive(e.detail.key, e.detail.target)
+        if (e.detail.target && Uigg.isMobileView()) sider.style.display = 'none'
+    })
+
+    $$('.sider-toggle').forEach(el => {
+        el.addEventListener('click', () => {
+            sider.style.display = sider.offsetParent ? 'none' : 'block'
+        })
+    })
+
+    // fragment scripts navigate and reload through this bridge
+    window.adminRoute = {
+        go: (key, qs = '') => router.go(key, qs),
+        refresh: () => router.refresh(),
+        // follow a server "key.php?query" redirect inside the shell
+        to: href => {
+            const [path, qs = ''] = String(href).split('?')
+            const key = path.split('/').pop().replace(/\.php$/i, '')
+            router.go(key, qs)
+        }
+    }
 })
