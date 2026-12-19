@@ -19,11 +19,12 @@ $admin_name = htmlspecialchars($settings['account'] ?? 'admin', ENT_QUOTES, 'UTF
 <link rel="shortcut icon" href="../images/ico.svg">
 <link rel="stylesheet" href="//ui.gg/lib/uigg.css">
 <link rel="stylesheet" href="//ui.gg/kit/admin/styles/admin.css">
-<link rel="stylesheet" href="styles/styles.css">
 
 <script src="//ui.gg/lib/editor/editor.js"></script>
 <script type="module" src="//ui.gg/lib/uigg.js"></script>
 <script type="module" src="js/admin.js"></script>
+
+<style>:root {--color: #333}</style>
 </head>
 
 <body>

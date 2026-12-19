@@ -69,7 +69,7 @@ if (!empty($params)) {
                 <tr>
                     <th><?php echo $row['id']; ?></th>
                     <td><?php echo htmlspecialchars($row['title']); ?></td>
-                    <td><?php if ($row['cover']): ?><em><img cover src="<?php echo htmlspecialchars($row['cover']); ?>"></em><?php endif; ?></td>
+                    <td><?php if ($row['cover']): ?><em class="thumb"><img zoom src="<?php echo htmlspecialchars($row['cover']); ?>"></em><?php endif; ?></td>
                     <td><?php echo substr($row['created_at'], 0, 10); ?></td>
                     <td>
                         <a class="ico ico-link" href="/album.php?id=<?php echo $row['id']; ?>" target="_blank"></a>

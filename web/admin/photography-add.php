@@ -140,10 +140,7 @@ if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved success
 
 <div class="title"><h3>photography</h3></div>
 <div class="content">
-    <div class="title">
-        <h5><?php echo $heading; ?></h5><u></u>
-        <a class="btn btn-empty" link="photography" href="#photography">back</a>
-    </div>
+    <div class="title"><h5><?php echo $heading; ?></h5></div>
     <div class="item">
         <form class="form" id="photographyForm" auto>
             <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(csrfToken(), ENT_QUOTES, 'UTF-8'); ?>">
