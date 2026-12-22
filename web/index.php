@@ -10,7 +10,7 @@ $comment_ticket = $settings['comment_ticket'] ?? '';
 
 $photos = db()->query("SELECT id, title, cover, created_at FROM photography ORDER BY created_at DESC, id DESC LIMIT 30");
 $articles = db()->query("SELECT id, title, cover, content, created_at FROM standpoint ORDER BY created_at DESC, id DESC LIMIT 2");
-$comments = db()->query("SELECT id, name, content, created_at FROM comment WHERE status=1 ORDER BY created_at DESC, id DESC LIMIT 5");
+$comments = db()->query("SELECT c.id, c.name, c.content, c.created_at, c.target_type, c.target_id, p.slug AS page_slug FROM comment c LEFT JOIN page p ON c.target_type='page' AND p.id=c.target_id WHERE c.status=1 ORDER BY c.created_at DESC, c.id DESC LIMIT 5");
 ?>
 
 <section class="light">
@@ -62,8 +62,15 @@ $comments = db()->query("SELECT id, name, content, created_at FROM comment WHERE
     <div class="title"><h3>new comment</h3></div>
     <ul>
         <?php if ($comments->num_rows > 0): ?>
-            <?php $i=-1; while ($row = $comments->fetch_assoc()): $i++; ?>
-            <li><i class="ico ico-square-<?php echo $i % 5 + 1; ?>"></i><a class="line comment-txt"><aside><h6><?php echo htmlspecialchars($row['name']); ?></h6><u></u><span><?php echo substr($row['created_at'], 0, 10); ?></span></aside><p><?php echo htmlspecialchars($row['content']); ?></p></a></li>
+            <?php $i=-1; while ($row = $comments->fetch_assoc()): $i++;
+                $type = $row['target_type'];
+                $tid = (int) $row['target_id'];
+                if ($type === 'standpoint') $href = 'article.php?type=standpoint&id=' . $tid;
+                elseif ($type === 'photography') $href = 'album.php?id=' . $tid;
+                elseif ($type === 'page' && $row['page_slug'] !== null) $href = 'page.php?slug=' . urlencode($row['page_slug']);
+                else $href = 'index.php';
+            ?>
+            <li><i class="ico ico-square-<?php echo $i % 5 + 1; ?>"></i><a class="line comment-txt" href="<?php echo htmlspecialchars($href, ENT_QUOTES, 'UTF-8'); ?>"><aside><h6><?php echo htmlspecialchars($row['name']); ?></h6><u></u><span><?php echo substr($row['created_at'], 0, 10); ?></span></aside><p><?php echo htmlspecialchars($row['content']); ?></p></a></li>
             <?php endwhile; ?>
         <?php endif; ?>
     </ul>
