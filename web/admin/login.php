@@ -1,34 +1,58 @@
 <?php
 if (!file_exists(dirname(__DIR__) . '/install.lock')) { header('Location: ../install.php'); exit(); }
-session_start();
-require_once('../db.php');
-if ($_SERVER["REQUEST_METHOD"] == "POST") {
-    $input_account = trim($_POST['account']);
-    $input_password = $_POST['password'];
+require_once(__DIR__ . '/../db.php');
 
-    $sql = "SELECT account, password FROM settings LIMIT 1";
-    $stmt = $conn->prepare($sql);
-    $stmt->execute();
-    $result = $stmt->get_result();
+if (!empty($_SESSION['loggedin']) && $_SESSION['loggedin'] === true) {
+    header('Location: index.php');
+    exit();
+}
 
-    if ($result->num_rows > 0) {
-        $row = $result->fetch_assoc();
-        if ($input_account === $row['account'] && password_verify($input_password, $row['password'])) {
+$login_error = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!validateCsrf($_POST['csrf_token'] ?? '')) {
+        $login_error = 'Invalid request, please refresh and retry';
+    } elseif (loginThrottleBlocked()) {
+        $login_error = 'Too many login attempts, please try again later';
+    } else {
+        $input_account = inputStr($_POST, 'account');
+        $input_password = isset($_POST['password']) && is_string($_POST['password']) ? $_POST['password'] : '';
+        $logged_in = false;
+        $lookup_error = false;
+
+        try {
+            $sql = "SELECT account, password FROM settings LIMIT 1";
+            $stmt = $conn->prepare($sql);
+            $stmt->execute();
+            $result = $stmt->get_result();
+            if ($result->num_rows > 0) {
+                $row = $result->fetch_assoc();
+                if ($input_account !== '' && $input_account === $row['account'] && password_verify($input_password, $row['password'])) {
+                    $logged_in = true;
+                }
+            }
+            $stmt->close();
+        } catch (Throwable $e) {
+            error_log('[photographer] login query failed: ' . $e->getMessage());
+            $lookup_error = true;
+        }
+
+        if ($logged_in) {
+            loginThrottleClear();
             session_regenerate_id(true);
+            unset($_SESSION['csrf_token']);
             $_SESSION['loggedin'] = true;
             $_SESSION['username'] = $row['account'];
             unset($_SESSION['error']);
             header("Location: index.php");
             exit();
-        } else {
-            $login_error = true;
         }
-    } else {
-        $login_error = true;
+        if (!$lookup_error) {
+            loginThrottleFail();
+        }
+        $login_error = $lookup_error ? 'Service temporarily unavailable, please try again' : 'Account and password is error';
     }
-    $stmt->close();
 }
-
+$csrf = csrfToken();
 ?>
 
 <!doctype html>
@@ -57,6 +81,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         <div class="login-title"><h1 class="logo center"><i><img contain src="../images/ico.svg"></i><span>mix<em>ice</em></span></h1></div>
         <div class="login-cont">
             <form class="form login-form" method="POST">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8'); ?>">
                 <item><i class="ico ico-user"></i><cont><input type="text" name="account" placeholder="account" autocomplete="username" required></cont></item>
                 <item><i class="ico ico-password"></i><cont><div class="input"><input type="password" name="password" placeholder="password" autocomplete="current-password" required><o class="password"></o></div></cont></item>
                 <item><cont><button type="submit" class="btn">login</button></cont></item>
@@ -65,9 +90,9 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     </div>
 </section>
 
-<?php if(isset($login_error)): ?>
+<?php if ($login_error !== ''): ?>
 <script type="module">
-if (window.Uigg) Uigg.alert('Account and password is error')
+if (window.Uigg) Uigg.alert(<?php echo jsonForScript($login_error); ?>)
 </script>
 <?php endif; ?>
 

@@ -3,7 +3,7 @@ if (!file_exists(__DIR__ . '/install.lock')) { header('Location: install.php'); 
 require_once('db.php');
 require_once __DIR__ . '/includes/comment.php';
 
-$id = isset($_GET['id']) ? intval($_GET['id']) : 0;
+$id = inputInt($_GET, 'id');
 if ($id <= 0) {
     header("Location: photography.php");
     exit();
@@ -34,11 +34,14 @@ $settings = getSettings($conn);
 $comment_ticket = $settings['comment_ticket'] ?? '';
 $comment_enabled = $row['comment_enabled'];
 $images = extractImageUrlsFromJson($row['images'] ?? '');
-if (empty($images) && !empty($row['cover'])) $images[] = $row['cover'];
+if (empty($images) && !empty($row['cover'])) {
+    $cover_url = normalizeUploadUrl($row['cover']);
+    if (isValidUploadUrl($cover_url)) $images[] = $cover_url;
+}
 
 handleCommentSubmission($conn, 'photography', $id, $comment_enabled, "album.php?id=$id&msg=commented", "album.php?id=$id");
 
-$comment_msg = $_GET['msg'] ?? '';
+$comment_msg = inputStr($_GET, 'msg');
 extract(getCommentPagination($conn, 'photography', $id));
 $comment_form_action = "album.php?id=$id";
 

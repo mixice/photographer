@@ -1,5 +1,10 @@
 <?php
 
+function commentRedirectWithMsg($url, $msg) {
+    header('Location: ' . $url . (strpos($url, '?') !== false ? '&' : '?') . 'msg=' . rawurlencode($msg));
+    exit();
+}
+
 function handleCommentSubmission($conn, $target_type, $target_id, $comment_enabled, $redirect_url, $error_redirect) {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !$comment_enabled) {
         return false;
@@ -7,35 +12,44 @@ function handleCommentSubmission($conn, $target_type, $target_id, $comment_enabl
 
     // CSRF token validation
     if (!validateCsrf($_POST['csrf_token'] ?? '')) {
-        header("Location: " . $error_redirect . (strpos($error_redirect, '?') !== false ? '&' : '?') . "msg=csrf_fail");
-        exit();
+        commentRedirectWithMsg($error_redirect, 'csrf_fail');
     }
 
-    // Rate limiting: 1 comment per 60 seconds per session
-    if (isset($_SESSION['last_comment_time']) && (time() - $_SESSION['last_comment_time']) < 60) {
-        header("Location: " . $error_redirect . (strpos($error_redirect, '?') !== false ? '&' : '?') . "msg=rate_limited");
-        exit();
+    // Rate limiting: 1 comment per 60 seconds per session and per client IP
+    if (commentRateLimited()) {
+        commentRedirectWithMsg($error_redirect, 'rate_limited');
     }
 
-    $name = trim($_POST['name'] ?? '');
-    $email = trim($_POST['email'] ?? '');
-    $content = trim($_POST['content'] ?? '');
-    $name = mb_substr(strip_tags($name), 0, 50);
-    $content = mb_substr(strip_tags($content), 0, 1000);
-
-    if (!empty($_POST['email-repeat'])) {
+    // Honeypot: silently ignore bots that fill the hidden field
+    if (inputStr($_POST, 'email-repeat') !== '') {
         return false;
     }
-    if (!empty($name) && !empty($content)) {
+
+    $name = mb_substr(strip_tags(inputStr($_POST, 'name')), 0, 50);
+    $email = inputStr($_POST, 'email');
+    $content = mb_substr(strip_tags(inputStr($_POST, 'content')), 0, 1000);
+    if ($name === '' || $content === '') {
+        commentRedirectWithMsg($error_redirect, 'invalid');
+    }
+    if ($email !== '' && (mb_strlen($email) > 100 || !filter_var($email, FILTER_VALIDATE_EMAIL))) {
+        commentRedirectWithMsg($error_redirect, 'invalid');
+    }
+
+    $ok = false;
+    try {
         $stmt = $conn->prepare("INSERT INTO comment (target_type, target_id, name, email, content, status) VALUES (?, ?, ?, ?, ?, 0)");
         $stmt->bind_param("sisss", $target_type, $target_id, $name, $email, $content);
-        if ($stmt->execute()) {
-            $_SESSION['last_comment_time'] = time();
-            header("Location: $redirect_url");
-            exit();
-        }
+        $ok = $stmt->execute();
+    } catch (Throwable $e) {
+        error_log('[photographer] comment insert failed: ' . $e->getMessage());
+        $ok = false;
     }
-    return false;
+    if ($ok) {
+        commentRateStamp();
+        header("Location: $redirect_url");
+        exit();
+    }
+    commentRedirectWithMsg($error_redirect, 'invalid');
 }
 
 function getCommentPagination($conn, $target_type, $target_id, $page_size = 10, $comment_page = null) {
@@ -47,7 +61,10 @@ function getCommentPagination($conn, $target_type, $target_id, $page_size = 10, 
     $count_stmt->execute();
     $total_comments = (int) $count_stmt->get_result()->fetch_row()[0];
 
-    $comment_pages = max(1, ceil($total_comments / $page_size));
+    $comment_pages = max(1, (int)ceil($total_comments / $page_size));
+    if ($comment_page > $comment_pages) {
+        $comment_page = $comment_pages;
+    }
     $comment_offset = ($comment_page - 1) * $page_size;
 
     $list_stmt = $conn->prepare("SELECT id, name, email, content, created_at FROM comment WHERE target_type=? AND target_id=? AND status=1 ORDER BY created_at DESC, id DESC LIMIT ?, ?");

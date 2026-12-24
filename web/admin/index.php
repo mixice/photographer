@@ -40,7 +40,8 @@ $admin_name = htmlspecialchars($settings['account'] ?? 'admin', ENT_QUOTES, 'UTF
             <div class="head-info center">
                 <span>welcome<em><?php echo $admin_name; ?></em></span>
                 <a class="fullscreen co-orange"></a>
-                <a href="logout.php" class="ico ico-close co-red" title="logout"></a>
+                <form id="logoutForm" method="POST" action="logout.php" hidden><input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(csrfToken(), ENT_QUOTES, 'UTF-8'); ?>"></form>
+                <a href="logout.php" id="logoutBtn" class="ico ico-close co-red" title="logout"></a>
             </div>
         </div>
     </section>

@@ -1,3 +1,13 @@
+<?php
+// Whitelist message keys so the query string never reaches the script block unsanitized
+$comment_msg_map = [
+    'commented' => 'Comment submitted !',
+    'csrf_fail' => 'Invalid request, please refresh and retry',
+    'rate_limited' => 'Please wait a moment before commenting again',
+    'invalid' => 'Comment could not be submitted, please check your input',
+];
+$comment_msg_key = (is_string($comment_msg ?? null) && isset($comment_msg_map[$comment_msg])) ? $comment_msg : '';
+?>
 <?php if ($comment_enabled): ?>
 <section class="comment">
     <div class="title"><h3>comment</h3></div>
@@ -25,15 +35,11 @@
 </section>
 <?php endif; ?>
 
-<?php if (!empty($comment_msg)): ?>
+<?php if ($comment_msg_key !== ''): ?>
 <script type="module">
     (function () {
-    var msgs = {
-        'commented': 'Comment submitted !',
-        'csrf_fail': 'Invalid request, please refresh and retry',
-        'rate_limited': 'Please wait a moment before commenting again'
-    };
-    var msgKey = <?php echo json_encode($comment_msg, JSON_UNESCAPED_SLASHES); ?>;
+    var msgs = <?php echo jsonForScript($comment_msg_map); ?>;
+    var msgKey = <?php echo jsonForScript($comment_msg_key); ?>;
     var showCommentMessage = function () {
         if (!msgs[msgKey]) return;
         if (window.Uigg && typeof Uigg.alert === 'function') Uigg.alert(msgs[msgKey]);

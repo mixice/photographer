@@ -3,6 +3,15 @@ ready(() => {
     const sider = $('.sider')
     if (!clause) return
 
+    // Logout is a CSRF-protected POST form submitted from the header icon
+    const logoutForm = $('#logoutForm')
+    if (logoutForm) {
+        $('#logoutBtn')?.addEventListener('click', e => {
+            e.preventDefault()
+            logoutForm.submit()
+        })
+    }
+
     // tinymce never releases an instance by itself, and the router empties the panel before loading
     const killEditors = () => {
         const tm = window.tinymce

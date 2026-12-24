@@ -3,8 +3,8 @@
     <div class="foot-sns"><script src="//ui.gg/lib/link.js"></script></div>
 </section>
 
-</body>
-</html>
 <script type="module">
     document.addEventListener('pagechange', () => location.reload())
 </script>
+</body>
+</html>

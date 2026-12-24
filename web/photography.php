@@ -5,8 +5,10 @@ $settings = getSettings($conn);
 $photography_ticket = $settings['photography_ticket'] ?? '';
 
 $page_size = 30;
-$current_page = isset($_GET['page']) ? max(1, intval($_GET['page'])) : 1;
-$total = $conn->query("SELECT COUNT(*) FROM photography")->fetch_row()[0];
+$current_page = isset($_GET['page']) && is_scalar($_GET['page']) ? max(1, intval($_GET['page'])) : 1;
+$total = (int)$conn->query("SELECT COUNT(*) FROM photography")->fetch_row()[0];
+$total_pages = max(1, (int)ceil($total / $page_size));
+if ($current_page > $total_pages) $current_page = $total_pages;
 $offset = ($current_page - 1) * $page_size;
 $list_stmt = $conn->prepare("SELECT id, title, cover, created_at FROM photography ORDER BY created_at DESC, id DESC LIMIT ?, ?");
 $list_stmt->bind_param('ii', $offset, $page_size);
@@ -20,7 +22,7 @@ $list = $list_stmt->get_result();
     <ul>
         <?php if ($list->num_rows > 0): ?>
             <?php while ($row = $list->fetch_assoc()): ?>
-            <li><a href="album.php?id=<?php echo $row['id']; ?>"><img src="<?php echo htmlspecialchars($row['cover']); ?>" cover loading="lazy"><aside><h5 class="anime-fade-in"><?php echo htmlspecialchars($row['title']); ?></h5></aside></a></li>
+            <li><a href="album.php?id=<?php echo $row['id']; ?>"><img src="<?php echo htmlspecialchars($row['cover'] ?? ''); ?>" cover loading="lazy"><aside><h5 class="anime-fade-in"><?php echo htmlspecialchars($row['title']); ?></h5></aside></a></li>
             <?php endwhile; ?>
         <?php endif; ?>
     </ul>

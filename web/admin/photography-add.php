@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/init.php';
 
-$id = intval($_POST['id'] ?? $_GET['id'] ?? 0);
+$id = inputInt($_POST, 'id', inputInt($_GET, 'id'));
 
 // POST — JSON endpoint, handled before any markup is rendered
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -22,52 +22,61 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $row_stmt->execute();
         $row = $row_stmt->get_result()->fetch_assoc();
         $row_stmt->close();
+        if (!$row) {
+            echo json_encode(['error' => 'Record does not exist'], JSON_UNESCAPED_SLASHES);
+            exit;
+        }
     }
 
-    $title = trim($_POST['title'] ?? '');
+    // Validate scalar fields before touching the filesystem
+    $title = inputStr($_POST, 'title');
     $comment_enabled = isset($_POST['comment_enabled']) && $_POST['comment_enabled'] === 'true' ? 1 : 0;
-    $date_input = trim($_POST['created_at'] ?? '');
+    $date_input = inputStr($_POST, 'created_at');
     $existing_date = $id && $row && !empty($row['created_at']) ? $row['created_at'] : '';
     $created_at = buildDatetime($date_input, $existing_date);
     if (!$created_at) {
         echo json_encode(['error' => 'Invalid date: expected YYYY-MM-DD (year 1000-9999)'], JSON_UNESCAPED_SLASHES);
         exit;
     }
+    if ($title === '') {
+        echo json_encode(['error' => 'Title is required !'], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
     $uploaded_count = 0;
     $skipped_count = 0;
-    $cover = $row['cover'] ?? '';
+    $moves = [];
 
-    // cover arrives as an already uploaded URL; direct multipart stays as fallback
-    if (isset($_FILES['cover']) && $_FILES['cover']['error'] === UPLOAD_ERR_OK) {
-        $new_cover = saveUploadedImage($_FILES['cover'], 'photography');
-        if ($new_cover) {
+    // Cover: multipart upload wins, otherwise the already uploaded URL from <images>
+    $cover = $row['cover'] ?? '';
+    if (isset($_FILES['cover']) && is_array($_FILES['cover']) && ($_FILES['cover']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+        $new_cover = saveUploadedImage($_FILES['cover'], 'tmp');
+        if ($new_cover !== '') {
             $cover = $new_cover;
             $uploaded_count++;
         } else {
             $skipped_count++;
         }
-    }
-    if (isset($_POST['cover']) && is_string($_POST['cover']) && $_POST['cover'] !== '') {
+    } elseif (isset($_POST['cover']) && is_string($_POST['cover']) && trim($_POST['cover']) !== '') {
         $cover = $_POST['cover'];
     }
-    $images = isset($_POST['images']) && is_array($_POST['images']) ? array_values(array_filter($_POST['images'], 'is_string')) : [];
-    $old_images = $id ? extractImageUrlsFromJson($row['images'] ?? '') : [];
 
+    $images = isset($_POST['images']) && is_array($_POST['images']) ? array_values(array_filter($_POST['images'], 'is_string')) : [];
     if (isset($_FILES['images']) && is_array($_FILES['images']['name'])) {
         foreach ($_FILES['images']['name'] as $index => $name) {
-            if ($_FILES['images']['error'][$index] !== UPLOAD_ERR_OK) {
+            if (($_FILES['images']['error'][$index] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
                 $skipped_count++;
                 continue;
             }
             $file = [
                 'name' => $name,
-                'type' => $_FILES['images']['type'][$index],
-                'tmp_name' => $_FILES['images']['tmp_name'][$index],
+                'type' => $_FILES['images']['type'][$index] ?? '',
+                'tmp_name' => $_FILES['images']['tmp_name'][$index] ?? '',
                 'error' => $_FILES['images']['error'][$index],
-                'size' => $_FILES['images']['size'][$index],
+                'size' => $_FILES['images']['size'][$index] ?? 0,
             ];
-            $url = saveUploadedImage($file, 'photography');
-            if ($url) {
+            $url = saveUploadedImage($file, 'tmp');
+            if ($url !== '') {
                 $images[] = $url;
                 $uploaded_count++;
             } else {
@@ -76,45 +85,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
+    // Rewrite tmp upload URLs now; files are only moved after the database write succeeds
+    if ($cover !== '') {
+        $cover_list = relocateUploadUrls([$cover], 'photography', $moves);
+        $cover = $cover_list[0] ?? '';
+    }
+    $images = relocateUploadUrls($images, 'photography', $moves);
     $images = array_values(array_unique($images));
     if (!$cover && !empty($images)) $cover = $images[0];
     $images_json = json_encode($images, JSON_UNESCAPED_SLASHES);
 
-    if (empty($title)) {
-        echo json_encode(['error' => 'Title is required !'], JSON_UNESCAPED_SLASHES);
-        exit;
-    } elseif ($id) {
-        $removed = array_diff(array_merge([$row['cover'] ?? ''], $old_images), array_merge([$cover], $images));
-        deleteFilesByUrls($removed);
+    $old_cover = $id && $row ? normalizeUploadUrl($row['cover'] ?? '') : '';
+    $old_images = $id && $row ? extractImageUrlsFromJson($row['images'] ?? '') : [];
 
-        try {
+    try {
+        if ($id) {
             $stmt = $conn->prepare("UPDATE photography SET title=?, cover=?, images=?, comment_enabled=?, created_at=? WHERE id=?");
             $stmt->bind_param("sssisi", $title, $cover, $images_json, $comment_enabled, $created_at, $id);
             $ok = $stmt->execute();
-        } catch (Throwable $e) {
-            echo json_encode(['error' => 'Database error: ' . $e->getMessage()], JSON_UNESCAPED_SLASHES);
-            exit;
-        }
-        if ($ok) {
-            echo json_encode(['success' => true, 'redirect' => "photography-add.php?id=$id&msg=saved", 'uploaded' => $uploaded_count, 'skipped' => $skipped_count], JSON_UNESCAPED_SLASHES);
-            exit;
-        }
-    } else {
-        try {
+        } else {
             $stmt = $conn->prepare("INSERT INTO photography (title, cover, images, comment_enabled, created_at) VALUES (?, ?, ?, ?, ?)");
             $stmt->bind_param("sssis", $title, $cover, $images_json, $comment_enabled, $created_at);
             $ok = $stmt->execute();
             $new_id = $stmt->insert_id;
-        } catch (Throwable $e) {
-            echo json_encode(['error' => 'Database error: ' . $e->getMessage()], JSON_UNESCAPED_SLASHES);
-            exit;
         }
-        if ($ok) {
-            echo json_encode(['success' => true, 'redirect' => "photography-add.php?id=" . $new_id . "&msg=added", 'uploaded' => $uploaded_count, 'skipped' => $skipped_count], JSON_UNESCAPED_SLASHES);
-            exit;
-        }
+    } catch (Throwable $e) {
+        error_log('[photographer] save photography failed: ' . $e->getMessage());
+        echo json_encode(['error' => 'Database error, please try again later'], JSON_UNESCAPED_SLASHES);
+        exit;
     }
-    echo json_encode(['error' => 'Failed: ' . addslashes($conn->error)], JSON_UNESCAPED_SLASHES);
+
+    if ($ok) {
+        applyMovedFiles($moves);
+        if ($id) {
+            $removed = array_diff(array_merge([$old_cover], $old_images), array_merge([$cover], $images));
+            deleteFilesByUrls($removed);
+            echo json_encode(['success' => true, 'redirect' => "photography-add.php?id=$id&msg=saved", 'uploaded' => $uploaded_count, 'skipped' => $skipped_count], JSON_UNESCAPED_SLASHES);
+        } else {
+            echo json_encode(['success' => true, 'redirect' => "photography-add.php?id=" . $new_id . "&msg=added", 'uploaded' => $uploaded_count, 'skipped' => $skipped_count], JSON_UNESCAPED_SLASHES);
+        }
+        exit;
+    }
+    error_log('[photographer] save photography failed: ' . $conn->error);
+    echo json_encode(['error' => 'Database error, please try again later'], JSON_UNESCAPED_SLASHES);
     exit;
 }
 
@@ -126,6 +139,9 @@ if ($id) {
     $row_stmt->execute();
     $row = $row_stmt->get_result()->fetch_assoc();
     $row_stmt->close();
+    if (!$row) {
+        $id = 0;
+    }
 }
 
 $title_val = htmlspecialchars($row['title'] ?? '', ENT_QUOTES, 'UTF-8');
@@ -134,8 +150,9 @@ $images_val = extractImageUrlsFromJson($row['images'] ?? '');
 $comment_enabled_bool = $row ? (bool)$row['comment_enabled'] : true;
 $date_val = $row ? substr($row['created_at'], 0, 10) : date('Y-m-d');
 $heading = $id ? 'photography edit' : 'photography add';
-$msg = $_GET['msg'] ?? '';
+$msg = inputStr($_GET, 'msg');
 if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved successfully !';
+$chunk_bytes = uploadChunkBytes();
 ?>
 
 <div class="title"><h3>photography</h3></div>
@@ -169,8 +186,8 @@ if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved success
 </div>
 
 <script type="module">
-    const csrf = <?php echo json_encode(csrfToken()); ?>;
-    const message = <?php echo json_encode($msg ? $msg_text : '', JSON_UNESCAPED_SLASHES); ?>;
+    const csrf = <?php echo jsonForScript(csrfToken()); ?>;
+    const message = <?php echo jsonForScript($msg ? $msg_text : ''); ?>;
 
     if (message) {
         Uigg.alert(message)
@@ -185,14 +202,15 @@ if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved success
     const f = $('#photographyForm')
 
     f.setData({
-        comment_enabled: <?php echo json_encode($comment_enabled_bool); ?>,
-        <?php if ($cover_val): ?>cover: <?php echo json_encode($cover_val, JSON_UNESCAPED_SLASHES); ?>,
+        comment_enabled: <?php echo jsonForScript($comment_enabled_bool); ?>,
+        <?php if ($cover_val): ?>cover: <?php echo jsonForScript($cover_val); ?>,
         <?php endif; ?>
-        <?php if (!empty($images_val)): ?>images: <?php echo json_encode($images_val, JSON_UNESCAPED_SLASHES); ?>,
+        <?php if (!empty($images_val)): ?>images: <?php echo jsonForScript($images_val); ?>,
         <?php endif; ?>
     })
 
-    const CHUNK_BYTES = 6 * 1024 * 1024
+    // Keep each request under upload_max_filesize / post_max_size reported by PHP
+    const CHUNK_BYTES = <?php echo (int)$chunk_bytes; ?>
     const CHUNK_FILES = 8
 
     const uploadBatch = async (files) => {

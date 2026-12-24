@@ -9,7 +9,6 @@ USE `mixice`;
 -- -----------------------------------------------------------
 -- 摄影作品
 -- -----------------------------------------------------------
-DROP TABLE IF EXISTS `photography`;
 CREATE TABLE `photography` (
   `id`          INT(10) UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
   `title`       VARCHAR(200) NOT NULL DEFAULT '' COMMENT '作品标题',
@@ -23,7 +22,6 @@ CREATE TABLE `photography` (
 -- -----------------------------------------------------------
 -- 观点文章
 -- -----------------------------------------------------------
-DROP TABLE IF EXISTS `standpoint`;
 CREATE TABLE `standpoint` (
   `id`          INT(10) UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
   `title`       VARCHAR(200) NOT NULL DEFAULT '' COMMENT '文章标题',
@@ -37,7 +35,6 @@ CREATE TABLE `standpoint` (
 -- -----------------------------------------------------------
 -- 静态页面（如 gear）
 -- -----------------------------------------------------------
-DROP TABLE IF EXISTS `page`;
 CREATE TABLE `page` (
   `id`          INT(10) UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
   `title`       VARCHAR(200) NOT NULL DEFAULT '' COMMENT '页面标题',
@@ -52,7 +49,6 @@ CREATE TABLE `page` (
 -- -----------------------------------------------------------
 -- 评论（多态：挂载到 photography / standpoint / page）
 -- -----------------------------------------------------------
-DROP TABLE IF EXISTS `comment`;
 CREATE TABLE `comment` (
   `id`          INT(10) UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
   `target_type` ENUM('photography','standpoint','page') NOT NULL COMMENT '关联类型',
@@ -69,7 +65,6 @@ CREATE TABLE `comment` (
 -- -----------------------------------------------------------
 -- 站点设置（固定列模式）
 -- -----------------------------------------------------------
-DROP TABLE IF EXISTS `settings`;
 CREATE TABLE `settings` (
   `id`                 INT(10) UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
   `title`              VARCHAR(200) NOT NULL DEFAULT '' COMMENT '站点标题',

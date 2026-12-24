@@ -35,7 +35,7 @@ $comments = db()->query("SELECT c.id, c.name, c.content, c.created_at, c.target_
     <ul>
         <?php if ($photos->num_rows > 0): ?>
             <?php while ($row = $photos->fetch_assoc()): ?>
-            <li><a href="album.php?id=<?php echo $row['id']; ?>"><img src="<?php echo htmlspecialchars($row['cover']); ?>" cover loading="lazy"><aside><h5 class="anime-fade-in"><?php echo htmlspecialchars($row['title']); ?></h5></aside></a></li>
+            <li><a href="album.php?id=<?php echo $row['id']; ?>"><img src="<?php echo htmlspecialchars($row['cover'] ?? ''); ?>" cover loading="lazy"><aside><h5 class="anime-fade-in"><?php echo htmlspecialchars($row['title']); ?></h5></aside></a></li>
             <?php endwhile; ?>
         <?php endif; ?>
     </ul>
@@ -46,7 +46,7 @@ $comments = db()->query("SELECT c.id, c.name, c.content, c.created_at, c.target_
         <?php if ($articles->num_rows > 0): ?>
             <?php while ($row = $articles->fetch_assoc()): ?>
             <li><a class="line" href="article.php?type=standpoint&id=<?php echo $row['id']; ?>">
-                <?php if ($row['cover']): ?><em><img src="<?php echo htmlspecialchars($row['cover']); ?>" cover loading="lazy"></em><?php endif; ?>
+                <?php if ($row['cover']): ?><em><img src="<?php echo htmlspecialchars($row['cover'] ?? ''); ?>" cover loading="lazy"></em><?php endif; ?>
                 <aside>
                     <h5><?php echo htmlspecialchars($row['title']); ?></h5>
                     <p><?php echo htmlspecialchars(mb_substr(strip_tags($row['content']), 0, 120)); ?></p>

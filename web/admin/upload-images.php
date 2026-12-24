@@ -1,9 +1,7 @@
 <?php
 header('Content-Type: application/json');
 
-ob_start();
-require_once('../db.php');
-ob_end_clean();
+require_once(__DIR__ . '/../db.php');
 
 if (!isset($_SESSION['loggedin']) || $_SESSION['loggedin'] !== true) {
     http_response_code(401);
@@ -38,7 +36,7 @@ if (!$csrf_ok) {
     exit;
 }
 
-if ($_SERVER['REQUEST_METHOD'] !== 'POST' || empty($_FILES['images'])) {
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' || empty($_FILES['images']) || !is_array($_FILES['images'])) {
     http_response_code(400);
     echo json_encode(['error' => 'No file uploaded']);
     exit;
@@ -47,8 +45,9 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' || empty($_FILES['images'])) {
 // Normalize $_FILES['images'] into a flat list
 $raw = $_FILES['images'];
 $files = [];
-if (is_array($raw['name'])) {
+if (isset($raw['name']) && is_array($raw['name'])) {
     foreach ($raw['name'] as $i => $name) {
+        if (!is_string($name)) continue;
         $files[] = [
             'name'     => $name,
             'type'     => $raw['type'][$i] ?? '',
@@ -57,13 +56,18 @@ if (is_array($raw['name'])) {
             'size'     => $raw['size'][$i] ?? 0,
         ];
     }
-} else {
+} elseif (isset($raw['name']) && is_string($raw['name'])) {
     $files[] = $raw;
+}
+if (empty($files)) {
+    http_response_code(400);
+    echo json_encode(['error' => 'No file uploaded']);
+    exit;
 }
 
 // Hard cap per request so a batch never hits php.ini limits
 $max_files = 8;
-$max_bytes = 12 * 1024 * 1024;
+$max_bytes = max(1024 * 1024, min(12 * 1024 * 1024, uploadChunkBytes() + 1024 * 1024));
 if (count($files) > $max_files || array_sum(array_column($files, 'size')) > $max_bytes) {
     http_response_code(413);
     echo json_encode(['error' => 'Batch too large']);
@@ -72,13 +76,14 @@ if (count($files) > $max_files || array_sum(array_column($files, 'size')) > $max
 
 $urls = [];
 foreach ($files as $file) {
-    if ($file['error'] !== UPLOAD_ERR_OK) {
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         deleteFilesByUrls($urls);
         echo json_encode(['error' => 'Upload error code ' . $file['error']]);
         exit;
     }
-    $url = saveUploadedImage($file, 'photography');
-    if (!$url) {
+    // Stage uploads in /uploads/tmp/; the save endpoint moves them once the record is written
+    $url = saveUploadedImage($file, 'tmp');
+    if ($url === '') {
         // Roll back this batch so a retry never leaves orphan files
         deleteFilesByUrls($urls);
         echo json_encode(['error' => 'Invalid image or save failed']);
@@ -87,4 +92,5 @@ foreach ($files as $file) {
     $urls[] = $url;
 }
 
+cleanupTmpUploads();
 echo json_encode(['urls' => $urls], JSON_UNESCAPED_SLASHES);

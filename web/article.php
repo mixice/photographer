@@ -3,8 +3,8 @@ if (!file_exists(__DIR__ . '/install.lock')) { header('Location: install.php'); 
 require_once('db.php');
 require_once __DIR__ . '/includes/comment.php';
 
-$type = isset($_GET['type']) ? trim($_GET['type']) : '';
-$id = isset($_GET['id']) ? intval($_GET['id']) : 0;
+$type = inputStr($_GET, 'type');
+$id = inputInt($_GET, 'id');
 
 if ($type === 'photography' && $id > 0) {
     header("Location: album.php?id=$id");
@@ -43,7 +43,7 @@ $comment_enabled = $row['comment_enabled'];
 
 handleCommentSubmission($conn, $type, $id, $comment_enabled, "article.php?type=$type&id=$id&msg=commented", "article.php?type=$type&id=$id");
 
-$comment_msg = $_GET['msg'] ?? '';
+$comment_msg = inputStr($_GET, 'msg');
 extract(getCommentPagination($conn, $type, $id));
 $comment_form_action = "?type=$type&id=$id";
 

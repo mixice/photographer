@@ -3,7 +3,7 @@ if (!file_exists(__DIR__ . '/install.lock')) { header('Location: install.php'); 
 require_once('db.php');
 require_once __DIR__ . '/includes/comment.php';
 
-$slug = isset($_GET['slug']) ? trim($_GET['slug']) : '';
+$slug = inputStr($_GET, 'slug');
 if (empty($slug)) {
     header("Location: index.php");
     exit();
@@ -24,7 +24,7 @@ $comment_enabled = $row['comment_enabled'];
 
 handleCommentSubmission($conn, 'page', $row['id'], $comment_enabled, "page.php?slug=" . urlencode($slug) . "&msg=commented", "page.php?slug=" . urlencode($slug));
 
-$comment_msg = $_GET['msg'] ?? '';
+$comment_msg = inputStr($_GET, 'msg');
 extract(getCommentPagination($conn, 'page', $row['id']));
 $comment_form_action = "?slug=" . urlencode($slug);
 

@@ -60,112 +60,145 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $message = updateRequirementMessage($missing);
             $message_type = 'error';
         } else {
-            // download
-            $tmp_zip = sys_get_temp_dir() . '/photographer_update_' . time() . '.zip';
-            $zip_data = @file_get_contents(cacheBustedUrl($zip_url), false, updateHttpContext(60));
-
-            if ($zip_data === false) {
-                $message = 'Failed to download update package. Check your network.';
+            // Server-side version gate: never overwrite files unless the remote release is newer
+            $remote_error = '';
+            $check_remote = fetchRemoteVersion($raw_url, $remote_error);
+            if (!$check_remote) {
+                $message = $remote_error;
                 $message_type = 'error';
-            } elseif (substr($zip_data, 0, 2) !== 'PK') {
-                $message = 'Downloaded update package is not a valid ZIP file. Please try again later.';
-                $message_type = 'error';
-            } elseif (file_put_contents($tmp_zip, $zip_data) === false) {
-                $message = 'Failed to write temp file. Check disk permissions.';
-                $message_type = 'error';
+            } elseif (!version_compare($check_remote['version'], $local['version'], '>')) {
+                $remote = $check_remote;
+                $message = 'You are already on the latest version ' . htmlspecialchars($local['version']);
+                $message_type = 'info';
             } else {
-                // extract
-                $tmp_dir = sys_get_temp_dir() . '/photographer_update_extract_' . time();
-                mkdir($tmp_dir, 0755, true);
+                $remote = $check_remote;
+                $update_available = true;
+                // download
+                $tmp_tag = date('YmdHis') . '_' . bin2hex(random_bytes(4));
+                $tmp_zip = sys_get_temp_dir() . '/photographer_update_' . $tmp_tag . '.zip';
+                $zip_data = @file_get_contents(cacheBustedUrl($zip_url), false, updateHttpContext(60));
 
-                $zip = new ZipArchive();
-                if ($zip->open($tmp_zip) !== true) {
-                    @unlink($tmp_zip);
-                    deleteDir($tmp_dir);
-                    $message = 'Failed to extract update package. File may be corrupted.';
+                if ($zip_data === false) {
+                    $message = 'Failed to download update package. Check your network.';
+                    $message_type = 'error';
+                } elseif (substr($zip_data, 0, 2) !== 'PK') {
+                    $message = 'Downloaded update package is not a valid ZIP file. Please try again later.';
+                    $message_type = 'error';
+                } elseif (file_put_contents($tmp_zip, $zip_data) === false) {
+                    $message = 'Failed to write temp file. Check disk permissions.';
                     $message_type = 'error';
                 } else {
-                    $extracted = $zip->extractTo($tmp_dir);
-                    $zip->close();
+                    // extract
+                    $tmp_dir = sys_get_temp_dir() . '/photographer_update_extract_' . $tmp_tag;
+                    mkdir($tmp_dir, 0755, true);
 
-                    if (!$extracted) {
+                    $zip = new ZipArchive();
+                    if ($zip->open($tmp_zip) !== true) {
                         @unlink($tmp_zip);
                         deleteDir($tmp_dir);
                         $message = 'Failed to extract update package. File may be corrupted.';
                         $message_type = 'error';
                     } else {
-                        // github zip structure: photographer-main/web/...
-                        $inner_dirs = glob($tmp_dir . '/*', GLOB_ONLYDIR);
-                        $repo_root = !empty($inner_dirs) ? $inner_dirs[0] : $tmp_dir;
-                        $src_root = $repo_root . '/' . $repo_sub;
+                        $extracted = $zip->extractTo($tmp_dir);
+                        $zip->close();
 
-                        if (!is_dir($src_root)) {
+                        if (!$extracted) {
                             @unlink($tmp_zip);
                             deleteDir($tmp_dir);
-                            $message = 'Update package structure is invalid. Expected web/ directory was not found.';
+                            $message = 'Failed to extract update package. File may be corrupted.';
                             $message_type = 'error';
                         } else {
-                            $project_root = dirname(__DIR__);
-                            $protected = ['db.php', 'uploads', 'install.lock'];
+                            // github zip structure: photographer-main/web/...
+                            $inner_dirs = glob($tmp_dir . '/*', GLOB_ONLYDIR);
+                            $repo_root = !empty($inner_dirs) ? $inner_dirs[0] : $tmp_dir;
+                            $src_root = $repo_root . '/' . $repo_sub;
 
-                            $copied = 0;
-                            $skipped = 0;
-                            $errors = [];
-
-                            $files = new RecursiveIteratorIterator(
-                                new RecursiveDirectoryIterator($src_root, RecursiveDirectoryIterator::SKIP_DOTS),
-                                RecursiveIteratorIterator::SELF_FIRST
-                            );
-
-                            foreach ($files as $file) {
-                                $rel_path = str_replace('\\', '/', substr($file->getPathname(), strlen($src_root) + 1));
-                                $dest = $project_root . '/' . $rel_path;
-
-                                // check protected
-                                $skip = false;
-                                foreach ($protected as $p) {
-                                    if ($rel_path === $p || strpos($rel_path, $p . '/') === 0) {
-                                        $skip = true;
-                                        break;
-                                    }
-                                }
-                                if ($skip) {
-                                    $skipped++;
-                                    continue;
-                                }
-
-                                if ($file->isDir()) {
-                                    if (!is_dir($dest)) {
-                                        mkdir($dest, 0755, true);
-                                    }
-                                } else {
-                                    $dest_dir = dirname($dest);
-                                    if (!is_dir($dest_dir)) {
-                                        mkdir($dest_dir, 0755, true);
-                                    }
-                                    if (copy($file->getPathname(), $dest)) {
-                                        $copied++;
-                                    } else {
-                                        $errors[] = 'copy failed: ' . $rel_path;
-                                    }
-                                }
-                            }
-
-                            // cleanup temp files
-                            @unlink($tmp_zip);
-                            deleteDir($tmp_dir);
-
-                            // reload local version after update
-                            if (file_exists($version_file)) {
-                                $local = json_decode(file_get_contents($version_file), true) ?: $local;
-                            }
-
-                            if (empty($errors)) {
-                                $message = "Update complete. {$copied} file(s) overwritten, {$skipped} protected file(s) preserved.";
-                                $message_type = 'success';
-                            } else {
-                                $message = "Update partially complete. {$copied} file(s) succeeded, errors: " . implode(', ', $errors);
+                            if (!is_dir($src_root)) {
+                                @unlink($tmp_zip);
+                                deleteDir($tmp_dir);
+                                $message = 'Update package structure is invalid. Expected web/ directory was not found.';
                                 $message_type = 'error';
+                            } else {
+                                $project_root = dirname(__DIR__);
+                                $protected = ['db.php', 'uploads', 'install.lock'];
+
+                                // Back up the current code before overwriting anything
+                                $backup_path = sys_get_temp_dir() . '/photographer_backup_' . $tmp_tag . '.zip';
+                                if (!createProjectBackup($project_root, $backup_path)) {
+                                    @unlink($tmp_zip);
+                                    deleteDir($tmp_dir);
+                                    $message = 'Failed to create a backup of the current version, update aborted.';
+                                    $message_type = 'error';
+                                } else {
+                                    $copied = 0;
+                                    $skipped = 0;
+                                    $errors = [];
+                                    $new_rel_paths = [];
+
+                                    $files = new RecursiveIteratorIterator(
+                                        new RecursiveDirectoryIterator($src_root, RecursiveDirectoryIterator::SKIP_DOTS),
+                                        RecursiveIteratorIterator::SELF_FIRST
+                                    );
+
+                                    foreach ($files as $file) {
+                                        $rel_path = str_replace('\\', '/', substr($file->getPathname(), strlen($src_root) + 1));
+                                        $dest = $project_root . '/' . $rel_path;
+
+                                        // check protected
+                                        $skip = false;
+                                        foreach ($protected as $p) {
+                                            if ($rel_path === $p || strpos($rel_path, $p . '/') === 0) {
+                                                $skip = true;
+                                                break;
+                                            }
+                                        }
+                                        if ($skip) {
+                                            $skipped++;
+                                            continue;
+                                        }
+
+                                        if ($file->isDir()) {
+                                            $new_rel_paths[$rel_path] = true;
+                                            if (!is_dir($dest)) {
+                                                mkdir($dest, 0755, true);
+                                            }
+                                        } else {
+                                            $new_rel_paths[$rel_path] = true;
+                                            $dest_dir = dirname($dest);
+                                            if (!is_dir($dest_dir)) {
+                                                mkdir($dest_dir, 0755, true);
+                                            }
+                                            if (copy($file->getPathname(), $dest)) {
+                                                $copied++;
+                                            } else {
+                                                $errors[] = 'copy failed: ' . $rel_path;
+                                            }
+                                        }
+                                    }
+
+                                    // Remove obsolete app files that the new version no longer ships
+                                    $stale_removed = 0;
+                                    if (empty($errors)) {
+                                        $stale_removed = removeObsoleteFiles($project_root, $new_rel_paths, $protected);
+                                    }
+
+                                    // cleanup temp files
+                                    @unlink($tmp_zip);
+                                    deleteDir($tmp_dir);
+
+                                    // reload local version after update
+                                    if (file_exists($version_file)) {
+                                        $local = json_decode(file_get_contents($version_file), true) ?: $local;
+                                    }
+
+                                    if (empty($errors)) {
+                                        $message = "Update complete. {$copied} file(s) overwritten, {$stale_removed} obsolete file(s) removed, {$skipped} protected file(s) preserved. Backup: {$backup_path}";
+                                        $message_type = 'success';
+                                    } else {
+                                        $message = "Update partially complete. {$copied} file(s) succeeded, errors: " . implode(', ', $errors) . ". Backup: {$backup_path}";
+                                        $message_type = 'error';
+                                    }
+                                }
                             }
                         }
                     }
@@ -190,6 +223,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (file_exists($version_file)) {
         $local = json_decode(file_get_contents($version_file), true) ?: $local;
     }
+    $can_update = empty(updateRequirementErrors(true));
 
     echo json_encode([
         'message' => $message,
@@ -212,6 +246,74 @@ function deleteDir($dir) {
         $item->isDir() ? rmdir($item) : unlink($item);
     }
     rmdir($dir);
+}
+
+// Zip current project files (without uploads) so an update can be rolled back manually
+function createProjectBackup($root, $zip_path) {
+    if (!class_exists('ZipArchive')) return false;
+    $zip = new ZipArchive();
+    if ($zip->open($zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) return false;
+    $root = rtrim(str_replace('\\', '/', $root), '/') . '/';
+    $skip = ['db.php', 'install.lock', 'uploads'];
+    $iterator = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::SELF_FIRST
+    );
+    foreach ($iterator as $item) {
+        $path = str_replace('\\', '/', $item->getPathname());
+        $rel = substr($path, strlen($root));
+        if ($rel === '' || $rel[0] === '.') continue;
+        $skip_item = false;
+        foreach ($skip as $p) {
+            if ($rel === $p || strpos($rel, $p . '/') === 0) {
+                $skip_item = true;
+                break;
+            }
+        }
+        if ($skip_item) continue;
+        if ($item->isDir()) {
+            $zip->addEmptyDir($rel);
+        } else {
+            $zip->addFile($path, $rel);
+        }
+    }
+    return $zip->close();
+}
+
+// Delete app files (php/js/css/...) that existed before but are missing from the new package
+function removeObsoleteFiles($root, array $new_rel_paths, array $protected) {
+    $extensions = ['php', 'js', 'css', 'svg', 'json', 'sql', 'md'];
+    $removed = 0;
+    $root = rtrim(str_replace('\\', '/', $root), '/');
+    $iterator = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ($iterator as $item) {
+        $path = str_replace('\\', '/', $item->getPathname());
+        $rel = substr($path, strlen($root) + 1);
+        if ($rel === '' || $rel[0] === '.' || strpos($rel, '/.') !== false) continue;
+        $skip = false;
+        foreach ($protected as $p) {
+            if ($rel === $p || strpos($rel, $p . '/') === 0) {
+                $skip = true;
+                break;
+            }
+        }
+        if ($skip) continue;
+        if ($item->isDir()) {
+            if (!isset($new_rel_paths[$rel])) {
+                @rmdir($item->getPathname()); // Only removes empty directories
+            }
+            continue;
+        }
+        if (isset($new_rel_paths[$rel])) continue;
+        $ext = strtolower(pathinfo($rel, PATHINFO_EXTENSION));
+        if (in_array($ext, $extensions, true) && @unlink($item->getPathname())) {
+            $removed++;
+        }
+    }
+    return $removed;
 }
 
 function updateHttpContext($timeout) {
@@ -303,8 +405,8 @@ $message = $can_update ? '' : updateRequirementMessage(updateRequirementErrors(t
 </div>
 
 <script type="module">
-    const csrf = <?php echo json_encode(csrfToken()); ?>;
-    const canUpdate = <?php echo json_encode($can_update); ?>;
+    const csrf = <?php echo jsonForScript(csrfToken()); ?>;
+    const canUpdate = <?php echo jsonForScript($can_update); ?>;
     const checkBtn = $('#check-btn')
     const updateBtn = $('#update-btn')
     const remoteRow = $('#remote-row')

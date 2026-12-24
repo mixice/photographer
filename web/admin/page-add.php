@@ -1,12 +1,12 @@
 <?php
 require_once __DIR__ . '/init.php';
 
-$id = intval($_POST['id'] ?? $_GET['id'] ?? 0);
+$id = inputInt($_POST, 'id', inputInt($_GET, 'id'));
 
 // slug availability check — JSON, requested before typing finishes
-if (isset($_GET['check']) && $_GET['check']) {
+if (isset($_GET['check']) && $_GET['check'] !== '') {
     header('Content-Type: application/json');
-    $slug = preg_replace('/[^a-z0-9\-]/', '', strtolower(trim($_GET['check'])));
+    $slug = preg_replace('/[^a-z0-9\-]/', '', strtolower(inputStr($_GET, 'check')));
     if (empty($slug)) { echo json_encode(['ok' => false]); exit; }
     $q = $conn->prepare("SELECT id FROM page WHERE slug = ?");
     $q->bind_param('s', $slug);
@@ -35,13 +35,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $row_stmt->execute();
         $row = $row_stmt->get_result()->fetch_assoc();
         $row_stmt->close();
+        if (!$row) {
+            echo json_encode(['error' => 'Record does not exist'], JSON_UNESCAPED_SLASHES);
+            exit;
+        }
     }
 
-    $title = trim($_POST['title'] ?? '');
-    $slug = trim($_POST['slug'] ?? '');
-    $content = $_POST['content'] ?? '';
+    $title = inputStr($_POST, 'title');
+    $slug = inputStr($_POST, 'slug');
+    $content = isset($_POST['content']) && is_string($_POST['content']) ? $_POST['content'] : '';
     $comment_enabled = isset($_POST['comment_enabled']) && $_POST['comment_enabled'] === 'true' ? 1 : 0;
-    $date_input = trim($_POST['created_at'] ?? '');
+    $date_input = inputStr($_POST, 'created_at');
     $existing_date = $id && $row && !empty($row['created_at']) ? $row['created_at'] : '';
     $created_at = buildDatetime($date_input, $existing_date);
     if (!$created_at) {
@@ -53,38 +57,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (empty($title) || empty($slug)) {
         echo json_encode(['error' => 'Title and url are required !'], JSON_UNESCAPED_SLASHES);
         exit;
-    } elseif ($id) {
-        $content = moveTmpFiles($content, 'page');
-        cleanUnusedFiles('', '', $row['content'] ?? '', $content);
-        try {
+    }
+
+    // Rewrite tmp upload URLs now; files are only moved after the database write succeeds
+    $moves = [];
+    $content = rewriteTmpUrls($content, 'page', $moves);
+
+    try {
+        if ($id) {
             $stmt = $conn->prepare("UPDATE page SET title=?, slug=?, content=?, comment_enabled=?, created_at=? WHERE id=?");
             $stmt->bind_param("sssisi", $title, $slug, $content, $comment_enabled, $created_at, $id);
             $ok = $stmt->execute();
-        } catch (Throwable $e) {
-            echo json_encode(['error' => 'Database error: ' . $e->getMessage()], JSON_UNESCAPED_SLASHES);
-            exit;
-        }
-        if ($ok) {
-            echo json_encode(['success' => true, 'redirect' => "page-add.php?id=$id&msg=saved"], JSON_UNESCAPED_SLASHES);
-            exit;
-        }
-    } else {
-        $content = moveTmpFiles($content, 'page');
-        try {
+        } else {
             $stmt = $conn->prepare("INSERT INTO page (title, slug, content, comment_enabled, created_at) VALUES (?, ?, ?, ?, ?)");
             $stmt->bind_param("sssis", $title, $slug, $content, $comment_enabled, $created_at);
             $ok = $stmt->execute();
             $new_id = $stmt->insert_id;
-        } catch (Throwable $e) {
-            echo json_encode(['error' => 'Database error: ' . $e->getMessage()], JSON_UNESCAPED_SLASHES);
-            exit;
         }
-        if ($ok) {
-            echo json_encode(['success' => true, 'redirect' => "page-add.php?id=" . $new_id . "&msg=added"], JSON_UNESCAPED_SLASHES);
-            exit;
+    } catch (Throwable $e) {
+        error_log('[photographer] save page failed: ' . $e->getMessage());
+        if ((int)$e->getCode() === 1062) {
+            echo json_encode(['error' => 'This url already exists !'], JSON_UNESCAPED_SLASHES);
+        } else {
+            echo json_encode(['error' => 'Database error, please try again later'], JSON_UNESCAPED_SLASHES);
         }
+        exit;
     }
-    echo json_encode(['error' => 'Failed: ' . addslashes($conn->error)], JSON_UNESCAPED_SLASHES);
+
+    if ($ok) {
+        applyMovedFiles($moves);
+        if ($id) {
+            cleanUnusedFiles('', '', $row['content'] ?? '', $content);
+            echo json_encode(['success' => true, 'redirect' => "page-add.php?id=$id&msg=saved"], JSON_UNESCAPED_SLASHES);
+        } else {
+            echo json_encode(['success' => true, 'redirect' => "page-add.php?id=" . $new_id . "&msg=added"], JSON_UNESCAPED_SLASHES);
+        }
+        exit;
+    }
+    error_log('[photographer] save page failed: ' . $conn->error);
+    echo json_encode(['error' => 'Database error, please try again later'], JSON_UNESCAPED_SLASHES);
     exit;
 }
 
@@ -96,6 +107,9 @@ if ($id) {
     $row_stmt->execute();
     $row = $row_stmt->get_result()->fetch_assoc();
     $row_stmt->close();
+    if (!$row) {
+        $id = 0;
+    }
 }
 
 $title_val = htmlspecialchars($row['title'] ?? '', ENT_QUOTES, 'UTF-8');
@@ -104,7 +118,7 @@ $content_val = $row['content'] ?? '';
 $comment_enabled_bool = $row ? (bool)$row['comment_enabled'] : false;
 $date_val = $row ? substr($row['created_at'], 0, 10) : date('Y-m-d');
 $heading = $id ? 'page edit' : 'page add';
-$msg = $_GET['msg'] ?? '';
+$msg = inputStr($_GET, 'msg');
 if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved successfully !';
 ?>
 
@@ -139,7 +153,7 @@ if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved success
 </div>
 
 <script type="module">
-    const message = <?php echo json_encode($msg ? $msg_text : '', JSON_UNESCAPED_SLASHES); ?>;
+    const message = <?php echo jsonForScript($msg ? $msg_text : ''); ?>;
 
     if (message) {
         Uigg.alert(message)
@@ -153,10 +167,10 @@ if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved success
 
     let slugOk = true
     const f = $('#pageForm')
-    const id = <?php echo json_encode($id); ?>
+    const id = <?php echo jsonForScript($id); ?>
 
     f.setData({
-        comment_enabled: <?php echo json_encode($comment_enabled_bool); ?>,
+        comment_enabled: <?php echo jsonForScript($comment_enabled_bool); ?>,
     })
 
     $('input[name=slug]').addEventListener('blur', function () {

@@ -5,8 +5,10 @@ $settings = getSettings($conn);
 $standpoint_ticket = $settings['standpoint_ticket'] ?? '';
 
 $page_size = 10;
-$current_page = isset($_GET['page']) ? max(1, intval($_GET['page'])) : 1;
-$total = $conn->query("SELECT COUNT(*) FROM standpoint")->fetch_row()[0];
+$current_page = isset($_GET['page']) && is_scalar($_GET['page']) ? max(1, intval($_GET['page'])) : 1;
+$total = (int)$conn->query("SELECT COUNT(*) FROM standpoint")->fetch_row()[0];
+$total_pages = max(1, (int)ceil($total / $page_size));
+if ($current_page > $total_pages) $current_page = $total_pages;
 $offset = ($current_page - 1) * $page_size;
 $list_stmt = $conn->prepare("SELECT id, title, cover, content, created_at FROM standpoint ORDER BY created_at DESC, id DESC LIMIT ?, ?");
 $list_stmt->bind_param('ii', $offset, $page_size);
@@ -21,7 +23,7 @@ $list = $list_stmt->get_result();
         <?php if ($list->num_rows > 0): ?>
             <?php while ($row = $list->fetch_assoc()): ?>
             <li><a class="line" href="article.php?type=standpoint&id=<?php echo $row['id']; ?>">
-                <?php if ($row['cover']): ?><em><img src="<?php echo htmlspecialchars($row['cover']); ?>" cover loading="lazy"></em><?php endif; ?>
+                <?php if ($row['cover']): ?><em><img src="<?php echo htmlspecialchars($row['cover'] ?? ''); ?>" cover loading="lazy"></em><?php endif; ?>
                 <aside>
                     <h5><?php echo htmlspecialchars($row['title']); ?></h5>
                     <p><?php echo htmlspecialchars(mb_substr(strip_tags($row['content']), 0, 120)); ?></p>

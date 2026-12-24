@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/init.php';
 
-$id = intval($_POST['id'] ?? $_GET['id'] ?? 0);
+$id = inputInt($_POST, 'id', inputInt($_GET, 'id'));
 
 // POST — JSON endpoint, handled before any markup is rendered
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -15,64 +15,74 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $row_stmt->execute();
         $row = $row_stmt->get_result()->fetch_assoc();
         $row_stmt->close();
+        if (!$row) {
+            echo json_encode(['error' => 'Record does not exist'], JSON_UNESCAPED_SLASHES);
+            exit;
+        }
     }
 
-    $title = trim($_POST['title'] ?? '');
-    $content = $_POST['content'] ?? '';
+    $title = inputStr($_POST, 'title');
+    $content = isset($_POST['content']) && is_string($_POST['content']) ? $_POST['content'] : '';
     $comment_enabled = isset($_POST['comment_enabled']) && $_POST['comment_enabled'] === 'true' ? 1 : 0;
-    $date_input = trim($_POST['created_at'] ?? '');
+    $date_input = inputStr($_POST, 'created_at');
     $existing_date = $id && $row && !empty($row['created_at']) ? $row['created_at'] : '';
     $created_at = buildDatetime($date_input, $existing_date);
     if (!$created_at) {
         echo json_encode(['error' => 'Invalid date: expected YYYY-MM-DD (year 1000-9999)'], JSON_UNESCAPED_SLASHES);
         exit;
     }
+    if ($title === '') {
+        echo json_encode(['error' => 'Title is required !'], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    $moves = [];
     $cover = $row['cover'] ?? '';
 
-    // cover via <images name="cover">: uploaded URL or direct multipart fallback
-    if (isset($_FILES['cover']) && $_FILES['cover']['error'] === UPLOAD_ERR_OK) {
-        $new_cover = saveUploadedImage($_FILES['cover'], 'standpoint');
-        if ($new_cover) $cover = $new_cover;
-    }
-    if (isset($_POST['cover']) && is_string($_POST['cover']) && $_POST['cover'] !== '') {
+    // Cover: multipart upload wins, otherwise the already uploaded URL from <images>
+    if (isset($_FILES['cover']) && is_array($_FILES['cover']) && ($_FILES['cover']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+        $uploaded = saveUploadedImage($_FILES['cover'], 'tmp');
+        if ($uploaded !== '') $cover = $uploaded;
+    } elseif (isset($_POST['cover']) && is_string($_POST['cover']) && trim($_POST['cover']) !== '') {
         $cover = $_POST['cover'];
     }
 
-    if (empty($title)) {
-        echo json_encode(['error' => 'Title is required !'], JSON_UNESCAPED_SLASHES);
-        exit;
-    } elseif ($id) {
-        $content = moveTmpFiles($content, 'standpoint');
-        cleanUnusedFiles($row['cover'] ?? '', $cover, $row['content'] ?? '', $content);
-        try {
+    // Rewrite tmp upload URLs now; files are only moved after the database write succeeds
+    if ($cover !== '') {
+        $cover_list = relocateUploadUrls([$cover], 'standpoint', $moves);
+        $cover = $cover_list[0] ?? '';
+    }
+    $content = rewriteTmpUrls($content, 'standpoint', $moves);
+
+    try {
+        if ($id) {
             $stmt = $conn->prepare("UPDATE standpoint SET title=?, cover=?, content=?, comment_enabled=?, created_at=? WHERE id=?");
             $stmt->bind_param("sssisi", $title, $cover, $content, $comment_enabled, $created_at, $id);
             $ok = $stmt->execute();
-        } catch (Throwable $e) {
-            echo json_encode(['error' => 'Database error: ' . $e->getMessage()], JSON_UNESCAPED_SLASHES);
-            exit;
-        }
-        if ($ok) {
-            echo json_encode(['success' => true, 'redirect' => "standpoint-add.php?id=$id&msg=saved"], JSON_UNESCAPED_SLASHES);
-            exit;
-        }
-    } else {
-        $content = moveTmpFiles($content, 'standpoint');
-        try {
+        } else {
             $stmt = $conn->prepare("INSERT INTO standpoint (title, cover, content, comment_enabled, created_at) VALUES (?, ?, ?, ?, ?)");
             $stmt->bind_param("sssis", $title, $cover, $content, $comment_enabled, $created_at);
             $ok = $stmt->execute();
             $new_id = $stmt->insert_id;
-        } catch (Throwable $e) {
-            echo json_encode(['error' => 'Database error: ' . $e->getMessage()], JSON_UNESCAPED_SLASHES);
-            exit;
         }
-        if ($ok) {
-            echo json_encode(['success' => true, 'redirect' => "standpoint-add.php?id=" . $new_id . "&msg=added"], JSON_UNESCAPED_SLASHES);
-            exit;
-        }
+    } catch (Throwable $e) {
+        error_log('[photographer] save standpoint failed: ' . $e->getMessage());
+        echo json_encode(['error' => 'Database error, please try again later'], JSON_UNESCAPED_SLASHES);
+        exit;
     }
-    echo json_encode(['error' => 'Failed: ' . addslashes($conn->error)], JSON_UNESCAPED_SLASHES);
+
+    if ($ok) {
+        applyMovedFiles($moves);
+        if ($id) {
+            cleanUnusedFiles($row['cover'] ?? '', $cover, $row['content'] ?? '', $content);
+            echo json_encode(['success' => true, 'redirect' => "standpoint-add.php?id=$id&msg=saved"], JSON_UNESCAPED_SLASHES);
+        } else {
+            echo json_encode(['success' => true, 'redirect' => "standpoint-add.php?id=" . $new_id . "&msg=added"], JSON_UNESCAPED_SLASHES);
+        }
+        exit;
+    }
+    error_log('[photographer] save standpoint failed: ' . $conn->error);
+    echo json_encode(['error' => 'Database error, please try again later'], JSON_UNESCAPED_SLASHES);
     exit;
 }
 
@@ -84,6 +94,9 @@ if ($id) {
     $row_stmt->execute();
     $row = $row_stmt->get_result()->fetch_assoc();
     $row_stmt->close();
+    if (!$row) {
+        $id = 0;
+    }
 }
 
 $title_val = htmlspecialchars($row['title'] ?? '', ENT_QUOTES, 'UTF-8');
@@ -92,7 +105,7 @@ $cover_val = $row['cover'] ?? '';
 $comment_enabled_bool = $row ? (bool)$row['comment_enabled'] : true;
 $date_val = $row ? substr($row['created_at'], 0, 10) : date('Y-m-d');
 $heading = $id ? 'standpoint edit' : 'standpoint add';
-$msg = $_GET['msg'] ?? '';
+$msg = inputStr($_GET, 'msg');
 if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved successfully !';
 ?>
 
@@ -127,7 +140,7 @@ if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved success
 </div>
 
 <script type="module">
-    const message = <?php echo json_encode($msg ? $msg_text : '', JSON_UNESCAPED_SLASHES); ?>;
+    const message = <?php echo jsonForScript($msg ? $msg_text : ''); ?>;
 
     if (message) {
         Uigg.alert(message)
@@ -142,8 +155,8 @@ if ($msg) $msg_text = $msg === 'added' ? 'Added successfully !' : 'Saved success
     const f = $('#standpointForm')
 
     f.setData({
-        comment_enabled: <?php echo json_encode($comment_enabled_bool); ?>,
-        <?php if ($cover_val): ?>cover: <?php echo json_encode($cover_val, JSON_UNESCAPED_SLASHES); ?>,
+        comment_enabled: <?php echo jsonForScript($comment_enabled_bool); ?>,
+        <?php if ($cover_val): ?>cover: <?php echo jsonForScript($cover_val); ?>,
         <?php endif; ?>
     })
 
