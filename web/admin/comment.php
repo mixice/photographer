@@ -102,7 +102,7 @@ if ($list->num_rows > 0) {
         </form>
         <table class="table" stack>
             <thead>
-                <tr><th>ID</th><th>name</th><th>email</th><th>comment</th><th>type</th><th>time</th><th>display</th><th>control</th></tr>
+                <tr><th>ID</th><td>name</td><td>email</td><td>comment</td><td>type</td><td>time</td><td>display</td><td>control</td></tr>
             </thead>
             <tbody>
                 <?php foreach ($rows as $row): ?>

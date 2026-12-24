@@ -70,7 +70,7 @@ if (!empty($params)) {
         </form>
         <table class="table" stack>
             <thead>
-                <tr><th>ID</th><th>title</th><th>cover</th><th>time</th><th>control</th></tr>
+                <tr><th>ID</th><td>title</td><td>cover</td><td>time</td><td>control</td></tr>
             </thead>
             <tbody>
                 <?php while ($row = $list->fetch_assoc()): ?>
